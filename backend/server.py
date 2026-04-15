@@ -1,89 +1,664 @@
-from fastapi import FastAPI, APIRouter
 from dotenv import load_dotenv
+from pathlib import Path
+ROOT_DIR = Path(__file__).parent
+load_dotenv(ROOT_DIR / '.env')
+
+from fastapi import FastAPI, APIRouter, Request, HTTPException, UploadFile, File, Form
+from fastapi.responses import Response as FastAPIResponse
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 import os
 import logging
-from pathlib import Path
-from pydantic import BaseModel, Field, ConfigDict
-from typing import List
 import uuid
-from datetime import datetime, timezone
+import json
+import io
+import secrets
+import bcrypt
+import jwt as pyjwt
+import requests as http_requests
+from datetime import datetime, timezone, timedelta
+from pydantic import BaseModel, Field
+from typing import List, Optional
+from emergentintegrations.llm.chat import LlmChat, UserMessage
 
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+logger = logging.getLogger(__name__)
 
-ROOT_DIR = Path(__file__).parent
-load_dotenv(ROOT_DIR / '.env')
-
-# MongoDB connection
 mongo_url = os.environ['MONGO_URL']
 client = AsyncIOMotorClient(mongo_url)
 db = client[os.environ['DB_NAME']]
 
-# Create the main app without a prefix
 app = FastAPI()
-
-# Create a router with the /api prefix
 api_router = APIRouter(prefix="/api")
 
+JWT_ALGORITHM = "HS256"
+EMERGENT_LLM_KEY = os.environ.get("EMERGENT_LLM_KEY")
+STORAGE_URL = "https://integrations.emergentagent.com/objstore/api/v1/storage"
+APP_NAME = "placement-os"
 
-# Define Models
-class StatusCheck(BaseModel):
-    model_config = ConfigDict(extra="ignore")  # Ignore MongoDB's _id field
-    
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    client_name: str
-    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+MODEL_MAP = {
+    "gpt-5.2": ("openai", "gpt-5.2"),
+    "claude-sonnet-4.5": ("anthropic", "claude-sonnet-4-5-20250929"),
+    "gemini-3-flash": ("gemini", "gemini-3-flash-preview"),
+}
 
-class StatusCheckCreate(BaseModel):
-    client_name: str
+# ---- Object Storage ----
+storage_key = None
 
-# Add your routes to the router instead of directly to app
-@api_router.get("/")
-async def root():
-    return {"message": "Hello World"}
+def init_storage():
+    global storage_key
+    if storage_key:
+        return storage_key
+    resp = http_requests.post(f"{STORAGE_URL}/init", json={"emergent_key": EMERGENT_LLM_KEY}, timeout=30)
+    resp.raise_for_status()
+    storage_key = resp.json()["storage_key"]
+    return storage_key
 
-@api_router.post("/status", response_model=StatusCheck)
-async def create_status_check(input: StatusCheckCreate):
-    status_dict = input.model_dump()
-    status_obj = StatusCheck(**status_dict)
-    
-    # Convert to dict and serialize datetime to ISO string for MongoDB
-    doc = status_obj.model_dump()
-    doc['timestamp'] = doc['timestamp'].isoformat()
-    
-    _ = await db.status_checks.insert_one(doc)
-    return status_obj
+def put_object(path: str, data: bytes, content_type: str) -> dict:
+    key = init_storage()
+    resp = http_requests.put(
+        f"{STORAGE_URL}/objects/{path}",
+        headers={"X-Storage-Key": key, "Content-Type": content_type},
+        data=data, timeout=120
+    )
+    resp.raise_for_status()
+    return resp.json()
 
-@api_router.get("/status", response_model=List[StatusCheck])
-async def get_status_checks():
-    # Exclude MongoDB's _id field from the query results
-    status_checks = await db.status_checks.find({}, {"_id": 0}).to_list(1000)
-    
-    # Convert ISO string timestamps back to datetime objects
-    for check in status_checks:
-        if isinstance(check['timestamp'], str):
-            check['timestamp'] = datetime.fromisoformat(check['timestamp'])
-    
-    return status_checks
+# ---- Text Extraction ----
+def extract_text_from_pdf(file_bytes):
+    from pypdf import PdfReader
+    reader = PdfReader(io.BytesIO(file_bytes))
+    return "\n".join((p.extract_text() or "") for p in reader.pages).strip()
 
-# Include the router in the main app
+def extract_text_from_docx(file_bytes):
+    import docx
+    doc = docx.Document(io.BytesIO(file_bytes))
+    return "\n".join(p.text for p in doc.paragraphs).strip()
+
+# ---- Auth Helpers ----
+def get_jwt_secret():
+    return os.environ["JWT_SECRET"]
+
+def hash_password(password: str) -> str:
+    return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+
+def verify_password(plain: str, hashed: str) -> bool:
+    return bcrypt.checkpw(plain.encode("utf-8"), hashed.encode("utf-8"))
+
+def create_access_token(user_id: str, email: str) -> str:
+    payload = {"sub": user_id, "email": email, "exp": datetime.now(timezone.utc) + timedelta(minutes=60), "type": "access"}
+    return pyjwt.encode(payload, get_jwt_secret(), algorithm=JWT_ALGORITHM)
+
+def create_refresh_token(user_id: str) -> str:
+    payload = {"sub": user_id, "exp": datetime.now(timezone.utc) + timedelta(days=7), "type": "refresh"}
+    return pyjwt.encode(payload, get_jwt_secret(), algorithm=JWT_ALGORITHM)
+
+def set_auth_cookies(response, access_token, refresh_token):
+    response.set_cookie(key="access_token", value=access_token, httponly=True, secure=False, samesite="lax", max_age=3600, path="/")
+    response.set_cookie(key="refresh_token", value=refresh_token, httponly=True, secure=False, samesite="lax", max_age=604800, path="/")
+
+async def get_current_user(request: Request) -> dict:
+    token = request.cookies.get("access_token")
+    if not token:
+        auth_header = request.headers.get("Authorization", "")
+        if auth_header.startswith("Bearer "):
+            token = auth_header[7:]
+    if token:
+        try:
+            payload = pyjwt.decode(token, get_jwt_secret(), algorithms=[JWT_ALGORITHM])
+            if payload.get("type") == "access":
+                user = await db.users.find_one({"user_id": payload["sub"]}, {"_id": 0})
+                if user:
+                    user.pop("password_hash", None)
+                    return user
+        except (pyjwt.ExpiredSignatureError, pyjwt.InvalidTokenError):
+            pass
+
+    session_token = request.cookies.get("session_token")
+    if not session_token:
+        auth_header = request.headers.get("Authorization", "")
+        if auth_header.startswith("Bearer ") and not token:
+            session_token = auth_header[7:]
+    if session_token:
+        session = await db.user_sessions.find_one({"session_token": session_token}, {"_id": 0})
+        if session:
+            expires_at = session["expires_at"]
+            if isinstance(expires_at, str):
+                expires_at = datetime.fromisoformat(expires_at)
+            if expires_at.tzinfo is None:
+                expires_at = expires_at.replace(tzinfo=timezone.utc)
+            if expires_at > datetime.now(timezone.utc):
+                user = await db.users.find_one({"user_id": session["user_id"]}, {"_id": 0})
+                if user:
+                    user.pop("password_hash", None)
+                    return user
+    raise HTTPException(status_code=401, detail="Not authenticated")
+
+# ---- Pydantic Models ----
+class RegisterRequest(BaseModel):
+    email: str
+    password: str
+    name: str
+    college: Optional[str] = ""
+    branch: Optional[str] = ""
+    year: Optional[str] = ""
+    cgpa: Optional[float] = None
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+
+class SessionRequest(BaseModel):
+    session_id: str
+
+class ResumeTextRequest(BaseModel):
+    content: str
+    title: Optional[str] = "Untitled Resume"
+
+class AnalyzeRequest(BaseModel):
+    model: str = "gpt-5.2"
+
+class ApplicationCreate(BaseModel):
+    company: str
+    role: str
+    status: str = "Applied"
+    date_applied: Optional[str] = None
+    notes: Optional[str] = ""
+
+class ApplicationUpdate(BaseModel):
+    company: Optional[str] = None
+    role: Optional[str] = None
+    status: Optional[str] = None
+    notes: Optional[str] = None
+
+class CompanyCreate(BaseModel):
+    name: str
+    role_types: List[str] = []
+    prep_material: Optional[str] = ""
+    difficulty: Optional[str] = "Medium"
+
+class CompanyUpdate(BaseModel):
+    name: Optional[str] = None
+    role_types: Optional[List[str]] = None
+    prep_material: Optional[str] = None
+    difficulty: Optional[str] = None
+
+class ForgotPasswordRequest(BaseModel):
+    email: str
+
+class ResetPasswordRequest(BaseModel):
+    token: str
+    new_password: str
+
+class ProfileUpdate(BaseModel):
+    name: Optional[str] = None
+    college: Optional[str] = None
+    branch: Optional[str] = None
+    year: Optional[str] = None
+    cgpa: Optional[float] = None
+
+# ---- AUTH ROUTES ----
+@api_router.post("/auth/register")
+async def register(req: RegisterRequest, response: FastAPIResponse):
+    email = req.email.strip().lower()
+    existing = await db.users.find_one({"email": email})
+    if existing:
+        raise HTTPException(status_code=400, detail="Email already registered")
+    user_id = f"user_{uuid.uuid4().hex[:12]}"
+    user_doc = {
+        "user_id": user_id, "email": email,
+        "password_hash": hash_password(req.password),
+        "name": req.name, "college": req.college or "",
+        "branch": req.branch or "", "year": req.year or "",
+        "cgpa": req.cgpa, "role": "user", "auth_type": "email",
+        "picture": "", "created_at": datetime.now(timezone.utc).isoformat()
+    }
+    await db.users.insert_one(user_doc)
+    access_token = create_access_token(user_id, email)
+    refresh_token = create_refresh_token(user_id)
+    set_auth_cookies(response, access_token, refresh_token)
+    user_doc.pop("password_hash")
+    user_doc.pop("_id", None)
+    return user_doc
+
+@api_router.post("/auth/login")
+async def login(req: LoginRequest, request: Request, response: FastAPIResponse):
+    email = req.email.strip().lower()
+    ip = request.client.host if request.client else "unknown"
+    identifier = f"{ip}:{email}"
+    attempt = await db.login_attempts.find_one({"identifier": identifier}, {"_id": 0})
+    if attempt and attempt.get("attempts", 0) >= 5:
+        locked_until = attempt.get("locked_until")
+        if locked_until:
+            if isinstance(locked_until, str):
+                locked_until = datetime.fromisoformat(locked_until)
+            if locked_until.tzinfo is None:
+                locked_until = locked_until.replace(tzinfo=timezone.utc)
+            if locked_until > datetime.now(timezone.utc):
+                raise HTTPException(status_code=429, detail="Too many failed attempts. Try again in 15 minutes.")
+            else:
+                await db.login_attempts.delete_one({"identifier": identifier})
+    user = await db.users.find_one({"email": email})
+    if not user:
+        raise HTTPException(status_code=401, detail="Invalid email or password")
+    if not user.get("password_hash"):
+        raise HTTPException(status_code=401, detail="This account uses Google sign-in")
+    if not verify_password(req.password, user["password_hash"]):
+        await db.login_attempts.update_one(
+            {"identifier": identifier},
+            {"$inc": {"attempts": 1}, "$set": {"locked_until": (datetime.now(timezone.utc) + timedelta(minutes=15)).isoformat()}},
+            upsert=True
+        )
+        raise HTTPException(status_code=401, detail="Invalid email or password")
+    await db.login_attempts.delete_many({"identifier": identifier})
+    access_token = create_access_token(user["user_id"], email)
+    refresh_token = create_refresh_token(user["user_id"])
+    set_auth_cookies(response, access_token, refresh_token)
+    user.pop("_id", None)
+    user.pop("password_hash", None)
+    return user
+
+@api_router.post("/auth/logout")
+async def logout(request: Request, response: FastAPIResponse):
+    response.delete_cookie("access_token", path="/")
+    response.delete_cookie("refresh_token", path="/")
+    session_token = request.cookies.get("session_token")
+    if session_token:
+        await db.user_sessions.delete_one({"session_token": session_token})
+        response.delete_cookie("session_token", path="/")
+    return {"message": "Logged out"}
+
+@api_router.get("/auth/me")
+async def get_me(request: Request):
+    return await get_current_user(request)
+
+@api_router.post("/auth/refresh")
+async def refresh_token_endpoint(request: Request, response: FastAPIResponse):
+    token = request.cookies.get("refresh_token")
+    if not token:
+        raise HTTPException(status_code=401, detail="No refresh token")
+    try:
+        payload = pyjwt.decode(token, get_jwt_secret(), algorithms=[JWT_ALGORITHM])
+        if payload.get("type") != "refresh":
+            raise HTTPException(status_code=401, detail="Invalid token type")
+        user = await db.users.find_one({"user_id": payload["sub"]}, {"_id": 0})
+        if not user:
+            raise HTTPException(status_code=401, detail="User not found")
+        access_token = create_access_token(user["user_id"], user["email"])
+        response.set_cookie(key="access_token", value=access_token, httponly=True, secure=False, samesite="lax", max_age=3600, path="/")
+        return {"message": "Token refreshed"}
+    except (pyjwt.ExpiredSignatureError, pyjwt.InvalidTokenError) as e:
+        raise HTTPException(status_code=401, detail=str(e))
+
+@api_router.post("/auth/session")
+async def google_auth_session(req: SessionRequest, response: FastAPIResponse):
+    try:
+        resp = http_requests.get(
+            "https://demobackend.emergentagent.com/auth/v1/env/oauth/session-data",
+            headers={"X-Session-ID": req.session_id}, timeout=10
+        )
+        resp.raise_for_status()
+        session_data = resp.json()
+    except Exception as e:
+        logger.error(f"Google auth session error: {e}")
+        raise HTTPException(status_code=401, detail="Authentication failed")
+    email = session_data["email"].strip().lower()
+    name = session_data.get("name", "")
+    picture = session_data.get("picture", "")
+    session_token = session_data["session_token"]
+    existing = await db.users.find_one({"email": email})
+    if existing:
+        user_id = existing["user_id"]
+        await db.users.update_one({"email": email}, {"$set": {"name": name or existing.get("name", ""), "picture": picture}})
+    else:
+        user_id = f"user_{uuid.uuid4().hex[:12]}"
+        await db.users.insert_one({
+            "user_id": user_id, "email": email, "name": name, "picture": picture,
+            "password_hash": "", "college": "", "branch": "", "year": "",
+            "cgpa": None, "role": "user", "auth_type": "google",
+            "created_at": datetime.now(timezone.utc).isoformat()
+        })
+    await db.user_sessions.insert_one({
+        "user_id": user_id, "session_token": session_token,
+        "expires_at": (datetime.now(timezone.utc) + timedelta(days=7)).isoformat(),
+        "created_at": datetime.now(timezone.utc).isoformat()
+    })
+    response.set_cookie(key="session_token", value=session_token, httponly=True, secure=True, samesite="none", max_age=604800, path="/")
+    user = await db.users.find_one({"user_id": user_id}, {"_id": 0})
+    user.pop("password_hash", None)
+    return user
+
+@api_router.post("/auth/forgot-password")
+async def forgot_password(req: ForgotPasswordRequest):
+    email = req.email.strip().lower()
+    user = await db.users.find_one({"email": email})
+    if not user:
+        return {"message": "If the email exists, a reset link has been sent"}
+    token = secrets.token_urlsafe(32)
+    await db.password_reset_tokens.insert_one({
+        "token": token, "user_id": user["user_id"],
+        "expires_at": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(),
+        "used": False, "created_at": datetime.now(timezone.utc).isoformat()
+    })
+    logger.info(f"Password reset token: {token}")
+    return {"message": "If the email exists, a reset link has been sent"}
+
+@api_router.post("/auth/reset-password")
+async def reset_password(req: ResetPasswordRequest):
+    reset = await db.password_reset_tokens.find_one({"token": req.token, "used": False})
+    if not reset:
+        raise HTTPException(status_code=400, detail="Invalid or expired token")
+    expires_at = reset["expires_at"]
+    if isinstance(expires_at, str):
+        expires_at = datetime.fromisoformat(expires_at)
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if expires_at < datetime.now(timezone.utc):
+        raise HTTPException(status_code=400, detail="Token expired")
+    await db.users.update_one({"user_id": reset["user_id"]}, {"$set": {"password_hash": hash_password(req.new_password)}})
+    await db.password_reset_tokens.update_one({"token": req.token}, {"$set": {"used": True}})
+    return {"message": "Password reset successfully"}
+
+# ---- PROFILE ROUTES ----
+@api_router.get("/profile")
+async def get_profile(request: Request):
+    return await get_current_user(request)
+
+@api_router.patch("/profile")
+async def update_profile(req: ProfileUpdate, request: Request):
+    user = await get_current_user(request)
+    update_data = {k: v for k, v in req.model_dump().items() if v is not None}
+    if update_data:
+        await db.users.update_one({"user_id": user["user_id"]}, {"$set": update_data})
+    updated = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    updated.pop("password_hash", None)
+    return updated
+
+# ---- RESUME ROUTES ----
+@api_router.post("/resume/upload-text")
+async def upload_resume_text(req: ResumeTextRequest, request: Request):
+    user = await get_current_user(request)
+    resume_id = str(uuid.uuid4())
+    doc = {
+        "id": resume_id, "user_id": user["user_id"], "title": req.title,
+        "content": req.content, "filename": None, "storage_path": None,
+        "score": None, "feedback": None, "model_used": None,
+        "created_at": datetime.now(timezone.utc).isoformat()
+    }
+    await db.resumes.insert_one(doc)
+    doc.pop("_id", None)
+    return doc
+
+@api_router.post("/resume/upload-file")
+async def upload_resume_file(request: Request, file: UploadFile = File(...)):
+    user = await get_current_user(request)
+    ext = file.filename.split(".")[-1].lower() if "." in file.filename else ""
+    if ext not in ("pdf", "docx", "txt"):
+        raise HTTPException(status_code=400, detail="Only PDF, DOCX, and TXT files are supported")
+    file_bytes = await file.read()
+    if ext == "pdf":
+        content = extract_text_from_pdf(file_bytes)
+    elif ext == "docx":
+        content = extract_text_from_docx(file_bytes)
+    else:
+        content = file_bytes.decode("utf-8", errors="ignore")
+    if not content.strip():
+        raise HTTPException(status_code=400, detail="Could not extract text from file")
+    storage_path = f"{APP_NAME}/resumes/{user['user_id']}/{uuid.uuid4()}.{ext}"
+    try:
+        result = put_object(storage_path, file_bytes, file.content_type or "application/octet-stream")
+        storage_path = result["path"]
+    except Exception as e:
+        logger.error(f"Storage upload failed: {e}")
+        storage_path = None
+    resume_id = str(uuid.uuid4())
+    doc = {
+        "id": resume_id, "user_id": user["user_id"], "title": file.filename,
+        "content": content, "filename": file.filename, "storage_path": storage_path,
+        "score": None, "feedback": None, "model_used": None,
+        "created_at": datetime.now(timezone.utc).isoformat()
+    }
+    await db.resumes.insert_one(doc)
+    doc.pop("_id", None)
+    return doc
+
+@api_router.get("/resume")
+async def list_resumes(request: Request):
+    user = await get_current_user(request)
+    return await db.resumes.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", -1).to_list(100)
+
+@api_router.get("/resume/{resume_id}")
+async def get_resume(resume_id: str, request: Request):
+    user = await get_current_user(request)
+    resume = await db.resumes.find_one({"id": resume_id, "user_id": user["user_id"]}, {"_id": 0})
+    if not resume:
+        raise HTTPException(status_code=404, detail="Resume not found")
+    return resume
+
+@api_router.post("/resume/{resume_id}/analyze")
+async def analyze_resume(resume_id: str, req: AnalyzeRequest, request: Request):
+    user = await get_current_user(request)
+    resume = await db.resumes.find_one({"id": resume_id, "user_id": user["user_id"]}, {"_id": 0})
+    if not resume:
+        raise HTTPException(status_code=404, detail="Resume not found")
+    if req.model not in MODEL_MAP:
+        raise HTTPException(status_code=400, detail=f"Invalid model. Choose from: {list(MODEL_MAP.keys())}")
+    provider, model_name = MODEL_MAP[req.model]
+    try:
+        chat = LlmChat(
+            api_key=EMERGENT_LLM_KEY,
+            session_id=f"resume-{uuid.uuid4()}",
+            system_message="You are an expert resume reviewer for campus placement preparation. Always respond with valid JSON only, no markdown."
+        )
+        chat.with_model(provider, model_name)
+        prompt = f"""Analyze the following resume for a student preparing for campus placements. Respond ONLY with this JSON format, nothing else:
+{{"score": <number 0-100>, "strengths": ["s1", "s2", "s3"], "weaknesses": ["w1", "w2", "w3"], "improvements": ["i1", "i2", "i3"], "summary": "2-3 sentence assessment"}}
+
+Resume:
+{resume['content'][:4000]}"""
+        response_text = await chat.send_message(UserMessage(text=prompt))
+        try:
+            json_start = response_text.index('{')
+            json_end = response_text.rindex('}') + 1
+            feedback = json.loads(response_text[json_start:json_end])
+        except Exception:
+            feedback = {"score": 50, "strengths": ["Resume submitted"], "weaknesses": ["Could not parse detailed feedback"], "improvements": ["Try again"], "summary": response_text[:500]}
+        score = feedback.get("score", 50)
+        await db.resumes.update_one({"id": resume_id}, {"$set": {"score": score, "feedback": feedback, "model_used": req.model}})
+        updated = await db.resumes.find_one({"id": resume_id}, {"_id": 0})
+        return updated
+    except Exception as e:
+        logger.error(f"LLM analysis error: {e}")
+        raise HTTPException(status_code=500, detail=f"Analysis failed: {str(e)}")
+
+@api_router.delete("/resume/{resume_id}")
+async def delete_resume(resume_id: str, request: Request):
+    user = await get_current_user(request)
+    result = await db.resumes.delete_one({"id": resume_id, "user_id": user["user_id"]})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Resume not found")
+    return {"message": "Resume deleted"}
+
+# ---- APPLICATION ROUTES ----
+@api_router.post("/applications")
+async def create_application(req: ApplicationCreate, request: Request):
+    user = await get_current_user(request)
+    app_id = str(uuid.uuid4())
+    doc = {
+        "id": app_id, "user_id": user["user_id"],
+        "company": req.company, "role": req.role, "status": req.status,
+        "date_applied": req.date_applied or datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+        "notes": req.notes or "",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "updated_at": datetime.now(timezone.utc).isoformat()
+    }
+    await db.applications.insert_one(doc)
+    doc.pop("_id", None)
+    return doc
+
+@api_router.get("/applications")
+async def list_applications(request: Request):
+    user = await get_current_user(request)
+    return await db.applications.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", -1).to_list(500)
+
+@api_router.patch("/applications/{app_id}")
+async def update_application(app_id: str, req: ApplicationUpdate, request: Request):
+    user = await get_current_user(request)
+    update_data = {k: v for k, v in req.model_dump().items() if v is not None}
+    update_data["updated_at"] = datetime.now(timezone.utc).isoformat()
+    result = await db.applications.update_one({"id": app_id, "user_id": user["user_id"]}, {"$set": update_data})
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Application not found")
+    return await db.applications.find_one({"id": app_id}, {"_id": 0})
+
+@api_router.delete("/applications/{app_id}")
+async def delete_application(app_id: str, request: Request):
+    user = await get_current_user(request)
+    result = await db.applications.delete_one({"id": app_id, "user_id": user["user_id"]})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Application not found")
+    return {"message": "Application deleted"}
+
+# ---- COMPANY ROUTES ----
+@api_router.get("/companies")
+async def list_companies(request: Request):
+    user = await get_current_user(request)
+    return await db.companies.find(
+        {"$or": [{"is_admin_seeded": True}, {"created_by": user["user_id"]}]}, {"_id": 0}
+    ).sort("name", 1).to_list(500)
+
+@api_router.post("/companies")
+async def create_company(req: CompanyCreate, request: Request):
+    user = await get_current_user(request)
+    doc = {
+        "id": str(uuid.uuid4()), "name": req.name,
+        "role_types": req.role_types, "prep_material": req.prep_material or "",
+        "difficulty": req.difficulty or "Medium", "is_admin_seeded": False,
+        "created_by": user["user_id"],
+        "created_at": datetime.now(timezone.utc).isoformat()
+    }
+    await db.companies.insert_one(doc)
+    doc.pop("_id", None)
+    return doc
+
+@api_router.patch("/companies/{company_id}")
+async def update_company(company_id: str, req: CompanyUpdate, request: Request):
+    user = await get_current_user(request)
+    company = await db.companies.find_one({"id": company_id}, {"_id": 0})
+    if not company:
+        raise HTTPException(status_code=404, detail="Company not found")
+    if company.get("is_admin_seeded") and user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Cannot edit admin-seeded companies")
+    update_data = {k: v for k, v in req.model_dump().items() if v is not None}
+    if update_data:
+        await db.companies.update_one({"id": company_id}, {"$set": update_data})
+    return await db.companies.find_one({"id": company_id}, {"_id": 0})
+
+@api_router.delete("/companies/{company_id}")
+async def delete_company(company_id: str, request: Request):
+    user = await get_current_user(request)
+    company = await db.companies.find_one({"id": company_id}, {"_id": 0})
+    if not company:
+        raise HTTPException(status_code=404, detail="Company not found")
+    if company.get("is_admin_seeded") and user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Cannot delete admin-seeded companies")
+    await db.companies.delete_one({"id": company_id})
+    return {"message": "Company deleted"}
+
+# ---- DASHBOARD ROUTES ----
+@api_router.get("/dashboard")
+async def get_dashboard(request: Request):
+    user = await get_current_user(request)
+    uid = user["user_id"]
+    apps = await db.applications.find({"user_id": uid}, {"_id": 0}).to_list(500)
+    total_apps = len(apps)
+    status_breakdown = {}
+    for a in apps:
+        s = a.get("status", "Unknown")
+        status_breakdown[s] = status_breakdown.get(s, 0) + 1
+    resumes = await db.resumes.find({"user_id": uid, "score": {"$ne": None}}, {"_id": 0, "score": 1, "model_used": 1, "created_at": 1}).sort("created_at", -1).to_list(10)
+    latest_score = resumes[0]["score"] if resumes else None
+    recent_apps = sorted(apps, key=lambda x: x.get("created_at", ""), reverse=True)[:5]
+    return {
+        "total_applications": total_apps,
+        "status_breakdown": status_breakdown,
+        "total_resumes": await db.resumes.count_documents({"user_id": uid}),
+        "latest_resume_score": latest_score,
+        "recent_applications": recent_apps,
+        "user": user
+    }
+
+# ---- MODELS LIST ----
+@api_router.get("/models")
+async def list_models():
+    return [
+        {"id": "gpt-5.2", "label": "GPT-5.2", "provider": "OpenAI"},
+        {"id": "claude-sonnet-4.5", "label": "Claude Sonnet 4.5", "provider": "Anthropic"},
+        {"id": "gemini-3-flash", "label": "Gemini 3 Flash", "provider": "Google"},
+    ]
+
+# ---- STARTUP ----
+@app.on_event("startup")
+async def startup():
+    await db.users.create_index("email", unique=True)
+    await db.users.create_index("user_id", unique=True)
+    await db.login_attempts.create_index("identifier")
+    await db.user_sessions.create_index("session_token")
+    await db.resumes.create_index("user_id")
+    await db.applications.create_index("user_id")
+
+    admin_email = os.environ.get("ADMIN_EMAIL", "admin@example.com")
+    admin_password = os.environ.get("ADMIN_PASSWORD", "admin123")
+    existing = await db.users.find_one({"email": admin_email})
+    if not existing:
+        await db.users.insert_one({
+            "user_id": f"user_{uuid.uuid4().hex[:12]}",
+            "email": admin_email, "password_hash": hash_password(admin_password),
+            "name": "Admin", "college": "", "branch": "", "year": "",
+            "cgpa": None, "role": "admin", "auth_type": "email", "picture": "",
+            "created_at": datetime.now(timezone.utc).isoformat()
+        })
+    elif not verify_password(admin_password, existing.get("password_hash", "")):
+        await db.users.update_one({"email": admin_email}, {"$set": {"password_hash": hash_password(admin_password)}})
+
+    seed_companies = [
+        {"name": "Google", "role_types": ["SDE", "SWE", "ML Engineer"], "prep_material": "Focus on DSA, System Design, and Behavioral. Practice LeetCode medium-hard. Google values clean code and scalability.", "difficulty": "Hard"},
+        {"name": "Microsoft", "role_types": ["SDE", "PM", "Data Scientist"], "prep_material": "Strong DSA fundamentals. System design for senior roles. Values problem-solving and collaboration.", "difficulty": "Hard"},
+        {"name": "Amazon", "role_types": ["SDE", "SDE-II", "Data Engineer"], "prep_material": "Leadership Principles are critical. Behavioral with STAR method. DSA focus on arrays, trees, graphs.", "difficulty": "Hard"},
+        {"name": "TCS", "role_types": ["Systems Engineer", "Digital Lead"], "prep_material": "Aptitude + basic coding. Java, Python fundamentals. Good communication skills needed.", "difficulty": "Easy"},
+        {"name": "Infosys", "role_types": ["Systems Engineer", "Power Programmer"], "prep_material": "Aptitude (InfyTQ), basic coding, OOP concepts. Practice on HackerRank.", "difficulty": "Easy"},
+        {"name": "Wipro", "role_types": ["Project Engineer", "WILP"], "prep_material": "Aptitude test, basic coding, verbal ability. Focus on fundamentals.", "difficulty": "Easy"},
+        {"name": "Flipkart", "role_types": ["SDE", "Backend Engineer"], "prep_material": "Strong DSA. Machine coding rounds. Focus on Java/Python. System design important.", "difficulty": "Hard"},
+        {"name": "Deloitte", "role_types": ["Analyst", "Consultant"], "prep_material": "Case studies, aptitude, group discussions. Strong communication and analytical skills.", "difficulty": "Medium"},
+    ]
+    for c in seed_companies:
+        if not await db.companies.find_one({"name": c["name"], "is_admin_seeded": True}):
+            await db.companies.insert_one({"id": str(uuid.uuid4()), "is_admin_seeded": True, "created_by": "admin", "created_at": datetime.now(timezone.utc).isoformat(), **c})
+
+    try:
+        init_storage()
+        logger.info("Object storage initialized")
+    except Exception as e:
+        logger.warning(f"Storage init failed (non-fatal): {e}")
+
+    # Write test credentials
+    Path("/app/memory").mkdir(exist_ok=True)
+    Path("/app/memory/test_credentials.md").write_text(
+        f"# Test Credentials\n\n## Admin\n- Email: {admin_email}\n- Password: {admin_password}\n- Role: admin\n\n## Auth Endpoints\n- POST /api/auth/register\n- POST /api/auth/login\n- POST /api/auth/logout\n- GET /api/auth/me\n- POST /api/auth/session (Google)\n"
+    )
+    logger.info("Startup complete")
+
+@app.on_event("shutdown")
+async def shutdown():
+    client.close()
+
 app.include_router(api_router)
 
+frontend_url = os.environ.get("FRONTEND_URL", "http://localhost:3000")
 app.add_middleware(
     CORSMiddleware,
+    allow_origins=[frontend_url, "http://localhost:3000"],
     allow_credentials=True,
-    allow_origins=os.environ.get('CORS_ORIGINS', '*').split(','),
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
-logger = logging.getLogger(__name__)
-
-@app.on_event("shutdown")
-async def shutdown_db_client():
-    client.close()
