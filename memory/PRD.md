@@ -14,16 +14,9 @@ Build a placement preparation platform from product.md with design ideas from re
 - Final/pre-final year students at Tier 2/3 colleges
 - Placement coordinators
 
-## Core Requirements
-- Auth (email+password JWT, Google social login)
-- Resume Analyzer with multi-model AI (3 LLM choices)
-- Application Tracker (Applied, OA, Interview, Offer, Rejected)
-- Dashboard with stats and charts
-- Company Prep Module (admin-seeded + user notes)
-- Resume file upload (PDF/DOCX/TXT) + text paste
-- User profile management
-
 ## What's Been Implemented (2026-04-15)
+
+### Phase 1 - MVP
 - Full auth system (JWT + Google OAuth)
 - Resume upload (text + file with object storage) and AI analysis
 - Application tracker CRUD with status management
@@ -31,24 +24,24 @@ Build a placement preparation platform from product.md with design ideas from re
 - Company prep module with 8 seeded companies + user notes
 - Profile page with academic details
 - Landing page with bento grid features
-- All protected routes with auth guards
 - LLM model selector (GPT-5.2, Claude 4.5, Gemini 3 Flash)
 
+### Phase 2 - Feature Additions
+- **Skill Gap Analyzer**: AI-powered skill gap analysis targeting specific companies/roles. Shows match%, current skills, required skills, gaps, and actionable recommendations with priority levels. Analysis history sidebar.
+- **Resume Version Comparison**: Side-by-side comparison of two analyzed resumes. Shows score delta, new strengths, resolved weaknesses, and new weaknesses.
+- **Application Timeline View**: Visual timeline of all application status changes with color-coded status dots, dates, and notes. Toggle between Table/Timeline views.
+- Application status_history tracking (auto-records status changes)
+
 ## Testing Results
-- Backend: 100% (19/19 tests passed)
-- Frontend: 95% (minor logout redirect fixed)
+- Backend: 100% pass (compare endpoint route conflict fixed)
+- Frontend: 90%+ (all features accessible and functional)
 
 ## Prioritized Backlog
-### P0 (Critical)
-- All core features implemented ✅
-
 ### P1 (Important)
-- Skill gap analyzer
-- AI mentor chat
-- Mock interview prep
+- AI mentor chat for interview prep
+- Mock interview practice with AI scoring
 
 ### P2 (Nice to have)
-- Resume version comparison
-- Application timeline view
 - Email notifications for status changes
 - Export applications to CSV
+- Resume PDF generation with AI suggestions applied

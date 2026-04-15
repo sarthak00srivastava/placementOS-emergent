@@ -433,6 +433,28 @@ async def list_resumes(request: Request):
     user = await get_current_user(request)
     return await db.resumes.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", -1).to_list(100)
 
+# IMPORTANT: /resume/compare MUST be before /resume/{resume_id} to avoid route conflict
+@api_router.get("/resume/compare")
+async def compare_resumes(id1: str, id2: str, request: Request):
+    user = await get_current_user(request)
+    r1 = await db.resumes.find_one({"id": id1, "user_id": user["user_id"]}, {"_id": 0})
+    r2 = await db.resumes.find_one({"id": id2, "user_id": user["user_id"]}, {"_id": 0})
+    if not r1 or not r2:
+        raise HTTPException(status_code=404, detail="Resume(s) not found")
+    score_delta = (r2.get("score") or 0) - (r1.get("score") or 0)
+    f1 = r1.get("feedback") or {}
+    f2 = r2.get("feedback") or {}
+    new_strengths = [s for s in (f2.get("strengths") or []) if s not in (f1.get("strengths") or [])]
+    resolved_weaknesses = [w for w in (f1.get("weaknesses") or []) if w not in (f2.get("weaknesses") or [])]
+    new_weaknesses = [w for w in (f2.get("weaknesses") or []) if w not in (f1.get("weaknesses") or [])]
+    return {
+        "resume1": r1, "resume2": r2,
+        "score_delta": score_delta,
+        "new_strengths": new_strengths,
+        "resolved_weaknesses": resolved_weaknesses,
+        "new_weaknesses": new_weaknesses,
+    }
+
 @api_router.get("/resume/{resume_id}")
 async def get_resume(resume_id: str, request: Request):
     user = await get_current_user(request)
@@ -484,44 +506,6 @@ async def delete_resume(resume_id: str, request: Request):
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Resume not found")
     return {"message": "Resume deleted"}
-
-# ---- RESUME COMPARISON ----
-@api_router.get("/resume/compare")
-async def compare_resumes(id1: str, id2: str, request: Request):
-    user = await get_current_user(request)
-    logger.info(f"Comparing resumes {id1} vs {id2} for user {user['user_id']}")
-    
-    r1 = await db.resumes.find_one({"id": id1, "user_id": user["user_id"]}, {"_id": 0})
-    r2 = await db.resumes.find_one({"id": id2, "user_id": user["user_id"]}, {"_id": 0})
-    
-    logger.info(f"Resume 1 found: {r1 is not None}")
-    logger.info(f"Resume 2 found: {r2 is not None}")
-    
-    if not r1 or not r2:
-        # Let's check if resumes exist at all
-        all_r1 = await db.resumes.find_one({"id": id1}, {"_id": 0})
-        all_r2 = await db.resumes.find_one({"id": id2}, {"_id": 0})
-        logger.info(f"Resume 1 exists (any user): {all_r1 is not None}")
-        logger.info(f"Resume 2 exists (any user): {all_r2 is not None}")
-        if all_r1:
-            logger.info(f"Resume 1 user_id: {all_r1.get('user_id')}")
-        if all_r2:
-            logger.info(f"Resume 2 user_id: {all_r2.get('user_id')}")
-        raise HTTPException(status_code=404, detail="Resume(s) not found")
-    
-    score_delta = (r2.get("score") or 0) - (r1.get("score") or 0)
-    f1 = r1.get("feedback") or {}
-    f2 = r2.get("feedback") or {}
-    new_strengths = [s for s in (f2.get("strengths") or []) if s not in (f1.get("strengths") or [])]
-    resolved_weaknesses = [w for w in (f1.get("weaknesses") or []) if w not in (f2.get("weaknesses") or [])]
-    new_weaknesses = [w for w in (f2.get("weaknesses") or []) if w not in (f1.get("weaknesses") or [])]
-    return {
-        "resume1": r1, "resume2": r2,
-        "score_delta": score_delta,
-        "new_strengths": new_strengths,
-        "resolved_weaknesses": resolved_weaknesses,
-        "new_weaknesses": new_weaknesses,
-    }
 
 # ---- SKILL GAP ANALYZER ----
 @api_router.post("/skills/analyze")
