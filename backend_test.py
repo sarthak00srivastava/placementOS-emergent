@@ -221,13 +221,133 @@ class PlaceOSAPITester:
         
         return success
 
+    def test_skill_gap_flow(self):
+        """Test skill gap analyzer endpoints"""
+        print("\n=== TESTING SKILL GAP ANALYZER ===")
+        
+        if not self.resume_id:
+            print("❌ No resume available for skill gap analysis")
+            return False
+        
+        # Test skill gap analysis
+        success, response = self.run_test(
+            "Skill Gap Analysis",
+            "POST",
+            "skills/analyze",
+            200,
+            data={
+                "resume_id": self.resume_id,
+                "target_company": "Google",
+                "target_role": "SDE",
+                "model": "gpt-5.2"
+            }
+        )
+        
+        if success:
+            analysis = response.get('analysis', {})
+            print(f"   Match percentage: {analysis.get('match_percentage', 'N/A')}%")
+            print(f"   Current skills: {len(analysis.get('current_skills', []))}")
+            print(f"   Skill gaps: {len(analysis.get('skill_gaps', []))}")
+            print(f"   Recommendations: {len(analysis.get('recommendations', []))}")
+        
+        # Test skill analysis history
+        self.run_test("List Skill Analyses", "GET", "skills", 200)
+        
+        return success
+
+    def test_resume_comparison(self):
+        """Test resume comparison endpoint"""
+        print("\n=== TESTING RESUME COMPARISON ===")
+        
+        if not self.resume_id:
+            print("❌ No resume available for comparison")
+            return False
+        
+        # Create a second resume for comparison
+        success, response = self.run_test(
+            "Upload Second Resume",
+            "POST",
+            "resume/upload-text",
+            200,
+            data={
+                "content": "Jane Smith\nSenior Software Engineer\nExperience: 5 years Python, React, Node.js, AWS, Docker",
+                "title": "Updated Resume"
+            }
+        )
+        
+        if success:
+            resume2_id = response.get('id')
+            print(f"   Created resume2: {resume2_id}")
+            print(f"   Comparing with resume1: {self.resume_id}")
+            
+            # Analyze the second resume
+            analyze_success, _ = self.run_test(
+                "Analyze Second Resume",
+                "POST",
+                f"resume/{resume2_id}/analyze",
+                200,
+                data={"model": "gpt-5.2"}
+            )
+            
+            if analyze_success:
+                # Add a small delay to ensure analysis is complete
+                import time
+                time.sleep(2)
+                
+                # Test resume comparison
+                success, comparison = self.run_test(
+                    "Compare Resumes",
+                    "GET",
+                    f"resume/compare?id1={self.resume_id}&id2={resume2_id}",
+                    200
+                )
+                
+                if success:
+                    print(f"   Score delta: {comparison.get('score_delta', 'N/A')}")
+                    print(f"   New strengths: {len(comparison.get('new_strengths', []))}")
+                    print(f"   Resolved weaknesses: {len(comparison.get('resolved_weaknesses', []))}")
+                    print(f"   New weaknesses: {len(comparison.get('new_weaknesses', []))}")
+                else:
+                    print("❌ Resume comparison failed")
+                    success = False
+            
+            # Clean up second resume
+            self.run_test(f"Delete Second Resume", "DELETE", f"resume/{resume2_id}", 200)
+        
+        return success
+
+    def test_application_status_history(self):
+        """Test application status history tracking"""
+        print("\n=== TESTING APPLICATION STATUS HISTORY ===")
+        
+        if not self.app_id:
+            print("❌ No application available for status history test")
+            return False
+        
+        # Update application status multiple times to create history
+        statuses = ["OA", "Interview", "Offer"]
+        
+        for status in statuses:
+            success, response = self.run_test(
+                f"Update Application Status to {status}",
+                "PATCH",
+                f"applications/{self.app_id}",
+                200,
+                data={"status": status}
+            )
+            
+            if success:
+                history = response.get('status_history', [])
+                print(f"   Status history entries: {len(history)}")
+                if history:
+                    latest = history[-1]
+                    print(f"   Latest: {latest.get('status')} on {latest.get('date', 'N/A')}")
+        
+        return success
+
     def cleanup(self):
         """Clean up test data"""
         print("\n=== CLEANUP ===")
-        
-        # Delete test resume
-        if self.resume_id:
-            self.run_test(f"Delete Resume", "DELETE", f"resume/{self.resume_id}", 200)
         
         # Delete test application
         if self.app_id:
@@ -236,6 +356,10 @@ class PlaceOSAPITester:
         # Delete test company
         if self.company_id:
             self.run_test(f"Delete Company", "DELETE", f"companies/{self.company_id}", 200)
+        
+        # Delete test resume (after comparison test)
+        if self.resume_id:
+            self.run_test(f"Delete Resume", "DELETE", f"resume/{self.resume_id}", 200)
         
         # Logout
         self.run_test("Logout", "POST", "auth/logout", 200)
@@ -256,6 +380,9 @@ def main():
         tester.test_models_endpoint()
         tester.test_resume_flow()
         tester.test_applications_flow()
+        tester.test_application_status_history()  # Test new status history feature
+        tester.test_skill_gap_flow()  # Test new skill gap analyzer
+        tester.test_resume_comparison()  # Test new resume comparison
         tester.test_companies_flow()
         tester.test_profile_flow()
         

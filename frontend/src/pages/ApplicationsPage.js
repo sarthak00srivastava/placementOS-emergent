@@ -9,7 +9,8 @@ import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Plus, Pencil, Trash2, Briefcase } from "lucide-react";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Plus, Pencil, Trash2, Briefcase, Clock, TableProperties } from "lucide-react";
 
 const STATUSES = ["Applied", "OA", "Interview", "Offer", "Rejected"];
 const STATUS_BG = {
@@ -19,8 +20,65 @@ const STATUS_BG = {
   Offer: "bg-emerald-50 text-emerald-700 border-emerald-200",
   Rejected: "bg-red-50 text-red-700 border-red-200",
 };
+const STATUS_DOT = {
+  Applied: "bg-blue-500", OA: "bg-amber-500", Interview: "bg-violet-500", Offer: "bg-emerald-500", Rejected: "bg-red-500",
+};
 
 const emptyForm = { company: "", role: "", status: "Applied", date_applied: "", notes: "" };
+
+function TimelineView({ apps }) {
+  const allEvents = [];
+  apps.forEach((app) => {
+    if (app.status_history?.length) {
+      app.status_history.forEach((ev) => {
+        allEvents.push({ ...ev, company: app.company, role: app.role, appId: app.id });
+      });
+    } else {
+      allEvents.push({ status: app.status, date: app.created_at || app.date_applied, note: "Application created", company: app.company, role: app.role, appId: app.id });
+    }
+  });
+  allEvents.sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+
+  if (allEvents.length === 0) {
+    return (
+      <div className="bg-white border border-slate-200 rounded-lg p-12 text-center">
+        <Clock className="w-12 h-12 text-slate-300 mx-auto mb-3" strokeWidth={1.5} />
+        <p className="text-slate-500 font-medium">No timeline events yet</p>
+        <p className="text-sm text-slate-400 mt-1">Add applications and update their status to see the timeline</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="bg-white border border-slate-200 rounded-lg p-5" data-testid="timeline-view">
+      <div className="relative">
+        <div className="absolute left-4 top-0 bottom-0 w-px bg-slate-200" />
+        <div className="space-y-0">
+          {allEvents.map((ev, i) => {
+            const dateStr = ev.date ? new Date(ev.date).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "";
+            const timeStr = ev.date ? new Date(ev.date).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" }) : "";
+            return (
+              <div key={`${ev.appId}-${i}`} className="relative pl-10 pb-6 last:pb-0" data-testid={`timeline-event-${i}`}>
+                <div className={`absolute left-2.5 top-1 w-3 h-3 rounded-full border-2 border-white ${STATUS_DOT[ev.status] || "bg-slate-400"} ring-2 ring-slate-100`} />
+                <div className="bg-slate-50 rounded-lg p-3 hover:bg-slate-100 transition-colors duration-200">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-medium text-slate-900">{ev.company}</span>
+                      <span className="text-xs text-slate-500">{ev.role}</span>
+                    </div>
+                    <Badge variant="outline" className={`text-xs ${STATUS_BG[ev.status] || ""}`}>{ev.status}</Badge>
+                  </div>
+                  {ev.note && <p className="text-xs text-slate-500 mt-1">{ev.note}</p>}
+                  <div className="text-xs text-slate-400 mt-1.5">{dateStr} {timeStr && `at ${timeStr}`}</div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export default function ApplicationsPage() {
   const [apps, setApps] = useState([]);
@@ -58,9 +116,7 @@ export default function ApplicationsPage() {
       load();
     } catch (err) {
       toast.error(err.response?.data?.detail || "Failed");
-    } finally {
-      setSaving(false);
-    }
+    } finally { setSaving(false); }
   };
 
   const handleDelete = async (id) => {
@@ -107,43 +163,56 @@ export default function ApplicationsPage() {
         </Dialog>
       </div>
 
-      {apps.length === 0 ? (
-        <div className="bg-white border border-slate-200 rounded-lg p-12 text-center">
-          <Briefcase className="w-12 h-12 text-slate-300 mx-auto mb-3" strokeWidth={1.5} />
-          <p className="text-slate-500 font-medium">No applications yet</p>
-          <p className="text-sm text-slate-400 mt-1">Click "Add Application" to get started</p>
-        </div>
-      ) : (
-        <div className="bg-white border border-slate-200 rounded-lg overflow-hidden" data-testid="applications-table">
-          <Table>
-            <TableHeader>
-              <TableRow className="hover:bg-transparent">
-                <TableHead className="text-xs font-semibold uppercase tracking-wider text-slate-500">Company</TableHead>
-                <TableHead className="text-xs font-semibold uppercase tracking-wider text-slate-500">Role</TableHead>
-                <TableHead className="text-xs font-semibold uppercase tracking-wider text-slate-500">Status</TableHead>
-                <TableHead className="text-xs font-semibold uppercase tracking-wider text-slate-500">Date</TableHead>
-                <TableHead className="text-xs font-semibold uppercase tracking-wider text-slate-500 text-right">Actions</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {apps.map((app) => (
-                <TableRow key={app.id} className="hover:bg-slate-50" data-testid={`app-row-${app.id}`}>
-                  <TableCell className="font-medium text-slate-900 text-sm">{app.company}</TableCell>
-                  <TableCell className="text-slate-600 text-sm">{app.role}</TableCell>
-                  <TableCell><Badge variant="outline" className={`text-xs ${STATUS_BG[app.status] || ""}`}>{app.status}</Badge></TableCell>
-                  <TableCell className="text-slate-500 text-sm">{app.date_applied}</TableCell>
-                  <TableCell className="text-right">
-                    <div className="flex items-center justify-end gap-1">
-                      <Button size="sm" variant="ghost" onClick={() => openEdit(app)} className="h-8 w-8 p-0" data-testid={`edit-app-${app.id}`}><Pencil className="w-3.5 h-3.5 text-slate-500" /></Button>
-                      <Button size="sm" variant="ghost" onClick={() => handleDelete(app.id)} className="h-8 w-8 p-0 text-red-500 hover:text-red-700 hover:bg-red-50" data-testid={`delete-app-${app.id}`}><Trash2 className="w-3.5 h-3.5" /></Button>
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
-      )}
+      <Tabs defaultValue="table">
+        <TabsList className="mb-4">
+          <TabsTrigger value="table" data-testid="tab-table-view"><TableProperties className="w-4 h-4 mr-1.5" />Table View</TabsTrigger>
+          <TabsTrigger value="timeline" data-testid="tab-timeline-view"><Clock className="w-4 h-4 mr-1.5" />Timeline</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="table">
+          {apps.length === 0 ? (
+            <div className="bg-white border border-slate-200 rounded-lg p-12 text-center">
+              <Briefcase className="w-12 h-12 text-slate-300 mx-auto mb-3" strokeWidth={1.5} />
+              <p className="text-slate-500 font-medium">No applications yet</p>
+              <p className="text-sm text-slate-400 mt-1">Click "Add Application" to get started</p>
+            </div>
+          ) : (
+            <div className="bg-white border border-slate-200 rounded-lg overflow-hidden" data-testid="applications-table">
+              <Table>
+                <TableHeader>
+                  <TableRow className="hover:bg-transparent">
+                    <TableHead className="text-xs font-semibold uppercase tracking-wider text-slate-500">Company</TableHead>
+                    <TableHead className="text-xs font-semibold uppercase tracking-wider text-slate-500">Role</TableHead>
+                    <TableHead className="text-xs font-semibold uppercase tracking-wider text-slate-500">Status</TableHead>
+                    <TableHead className="text-xs font-semibold uppercase tracking-wider text-slate-500">Date</TableHead>
+                    <TableHead className="text-xs font-semibold uppercase tracking-wider text-slate-500 text-right">Actions</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {apps.map((app) => (
+                    <TableRow key={app.id} className="hover:bg-slate-50" data-testid={`app-row-${app.id}`}>
+                      <TableCell className="font-medium text-slate-900 text-sm">{app.company}</TableCell>
+                      <TableCell className="text-slate-600 text-sm">{app.role}</TableCell>
+                      <TableCell><Badge variant="outline" className={`text-xs ${STATUS_BG[app.status] || ""}`}>{app.status}</Badge></TableCell>
+                      <TableCell className="text-slate-500 text-sm">{app.date_applied}</TableCell>
+                      <TableCell className="text-right">
+                        <div className="flex items-center justify-end gap-1">
+                          <Button size="sm" variant="ghost" onClick={() => openEdit(app)} className="h-8 w-8 p-0" data-testid={`edit-app-${app.id}`}><Pencil className="w-3.5 h-3.5 text-slate-500" /></Button>
+                          <Button size="sm" variant="ghost" onClick={() => handleDelete(app.id)} className="h-8 w-8 p-0 text-red-500 hover:text-red-700 hover:bg-red-50" data-testid={`delete-app-${app.id}`}><Trash2 className="w-3.5 h-3.5" /></Button>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+        </TabsContent>
+
+        <TabsContent value="timeline">
+          <TimelineView apps={apps} />
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }

@@ -197,6 +197,12 @@ class ProfileUpdate(BaseModel):
     year: Optional[str] = None
     cgpa: Optional[float] = None
 
+class SkillGapRequest(BaseModel):
+    resume_id: str
+    target_company: Optional[str] = ""
+    target_role: Optional[str] = ""
+    model: str = "gpt-5.2"
+
 # ---- AUTH ROUTES ----
 @api_router.post("/auth/register")
 async def register(req: RegisterRequest, response: FastAPIResponse):
@@ -479,18 +485,110 @@ async def delete_resume(resume_id: str, request: Request):
         raise HTTPException(status_code=404, detail="Resume not found")
     return {"message": "Resume deleted"}
 
+# ---- RESUME COMPARISON ----
+@api_router.get("/resume/compare")
+async def compare_resumes(id1: str, id2: str, request: Request):
+    user = await get_current_user(request)
+    logger.info(f"Comparing resumes {id1} vs {id2} for user {user['user_id']}")
+    
+    r1 = await db.resumes.find_one({"id": id1, "user_id": user["user_id"]}, {"_id": 0})
+    r2 = await db.resumes.find_one({"id": id2, "user_id": user["user_id"]}, {"_id": 0})
+    
+    logger.info(f"Resume 1 found: {r1 is not None}")
+    logger.info(f"Resume 2 found: {r2 is not None}")
+    
+    if not r1 or not r2:
+        # Let's check if resumes exist at all
+        all_r1 = await db.resumes.find_one({"id": id1}, {"_id": 0})
+        all_r2 = await db.resumes.find_one({"id": id2}, {"_id": 0})
+        logger.info(f"Resume 1 exists (any user): {all_r1 is not None}")
+        logger.info(f"Resume 2 exists (any user): {all_r2 is not None}")
+        if all_r1:
+            logger.info(f"Resume 1 user_id: {all_r1.get('user_id')}")
+        if all_r2:
+            logger.info(f"Resume 2 user_id: {all_r2.get('user_id')}")
+        raise HTTPException(status_code=404, detail="Resume(s) not found")
+    
+    score_delta = (r2.get("score") or 0) - (r1.get("score") or 0)
+    f1 = r1.get("feedback") or {}
+    f2 = r2.get("feedback") or {}
+    new_strengths = [s for s in (f2.get("strengths") or []) if s not in (f1.get("strengths") or [])]
+    resolved_weaknesses = [w for w in (f1.get("weaknesses") or []) if w not in (f2.get("weaknesses") or [])]
+    new_weaknesses = [w for w in (f2.get("weaknesses") or []) if w not in (f1.get("weaknesses") or [])]
+    return {
+        "resume1": r1, "resume2": r2,
+        "score_delta": score_delta,
+        "new_strengths": new_strengths,
+        "resolved_weaknesses": resolved_weaknesses,
+        "new_weaknesses": new_weaknesses,
+    }
+
+# ---- SKILL GAP ANALYZER ----
+@api_router.post("/skills/analyze")
+async def analyze_skill_gaps(req: SkillGapRequest, request: Request):
+    user = await get_current_user(request)
+    resume = await db.resumes.find_one({"id": req.resume_id, "user_id": user["user_id"]}, {"_id": 0})
+    if not resume:
+        raise HTTPException(status_code=404, detail="Resume not found")
+    if req.model not in MODEL_MAP:
+        raise HTTPException(status_code=400, detail=f"Invalid model. Choose from: {list(MODEL_MAP.keys())}")
+    provider, model_name = MODEL_MAP[req.model]
+    target_info = f"for the role of {req.target_role}" if req.target_role else ""
+    if req.target_company:
+        target_info += f" at {req.target_company}"
+    if not target_info:
+        target_info = "for a general software engineering role at a top tech company"
+    try:
+        chat = LlmChat(
+            api_key=EMERGENT_LLM_KEY,
+            session_id=f"skills-{uuid.uuid4()}",
+            system_message="You are an expert career advisor for campus placement preparation. Always respond with valid JSON only, no markdown."
+        )
+        chat.with_model(provider, model_name)
+        prompt = f"""Analyze the skill gaps in this resume {target_info}. Respond ONLY with this JSON, nothing else:
+{{"current_skills": ["skill1", "skill2", ...], "required_skills": ["skill1", "skill2", ...], "skill_gaps": ["missing_skill1", "missing_skill2", ...], "recommendations": [{{"skill": "skill_name", "priority": "high", "action": "what to do to learn this"}}, ...], "match_percentage": <0-100>, "summary": "2-3 sentence gap assessment"}}
+
+Resume:
+{resume['content'][:4000]}"""
+        response_text = await chat.send_message(UserMessage(text=prompt))
+        try:
+            json_start = response_text.index('{')
+            json_end = response_text.rindex('}') + 1
+            analysis = json.loads(response_text[json_start:json_end])
+        except Exception:
+            analysis = {"current_skills": [], "required_skills": [], "skill_gaps": ["Could not parse"], "recommendations": [], "match_percentage": 50, "summary": response_text[:500]}
+        doc = {
+            "id": str(uuid.uuid4()), "user_id": user["user_id"], "resume_id": req.resume_id,
+            "target_company": req.target_company or "", "target_role": req.target_role or "",
+            "model_used": req.model, "analysis": analysis,
+            "created_at": datetime.now(timezone.utc).isoformat()
+        }
+        await db.skill_analyses.insert_one(doc)
+        doc.pop("_id", None)
+        return doc
+    except Exception as e:
+        logger.error(f"Skill gap analysis error: {e}")
+        raise HTTPException(status_code=500, detail=f"Analysis failed: {str(e)}")
+
+@api_router.get("/skills")
+async def list_skill_analyses(request: Request):
+    user = await get_current_user(request)
+    return await db.skill_analyses.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", -1).to_list(50)
+
 # ---- APPLICATION ROUTES ----
 @api_router.post("/applications")
 async def create_application(req: ApplicationCreate, request: Request):
     user = await get_current_user(request)
     app_id = str(uuid.uuid4())
+    now_iso = datetime.now(timezone.utc).isoformat()
     doc = {
         "id": app_id, "user_id": user["user_id"],
         "company": req.company, "role": req.role, "status": req.status,
         "date_applied": req.date_applied or datetime.now(timezone.utc).strftime("%Y-%m-%d"),
         "notes": req.notes or "",
-        "created_at": datetime.now(timezone.utc).isoformat(),
-        "updated_at": datetime.now(timezone.utc).isoformat()
+        "status_history": [{"status": req.status, "date": now_iso, "note": "Application created"}],
+        "created_at": now_iso,
+        "updated_at": now_iso
     }
     await db.applications.insert_one(doc)
     doc.pop("_id", None)
@@ -504,11 +602,16 @@ async def list_applications(request: Request):
 @api_router.patch("/applications/{app_id}")
 async def update_application(app_id: str, req: ApplicationUpdate, request: Request):
     user = await get_current_user(request)
-    update_data = {k: v for k, v in req.model_dump().items() if v is not None}
-    update_data["updated_at"] = datetime.now(timezone.utc).isoformat()
-    result = await db.applications.update_one({"id": app_id, "user_id": user["user_id"]}, {"$set": update_data})
-    if result.matched_count == 0:
+    existing = await db.applications.find_one({"id": app_id, "user_id": user["user_id"]}, {"_id": 0})
+    if not existing:
         raise HTTPException(status_code=404, detail="Application not found")
+    update_data = {k: v for k, v in req.model_dump().items() if v is not None}
+    now_iso = datetime.now(timezone.utc).isoformat()
+    update_data["updated_at"] = now_iso
+    ops = {"$set": update_data}
+    if req.status and req.status != existing.get("status"):
+        ops["$push"] = {"status_history": {"status": req.status, "date": now_iso, "note": f"Status changed from {existing.get('status', 'Unknown')} to {req.status}"}}
+    await db.applications.update_one({"id": app_id, "user_id": user["user_id"]}, ops)
     return await db.applications.find_one({"id": app_id}, {"_id": 0})
 
 @api_router.delete("/applications/{app_id}")
@@ -606,6 +709,7 @@ async def startup():
     await db.user_sessions.create_index("session_token")
     await db.resumes.create_index("user_id")
     await db.applications.create_index("user_id")
+    await db.skill_analyses.create_index("user_id")
 
     admin_email = os.environ.get("ADMIN_EMAIL", "admin@example.com")
     admin_password = os.environ.get("ADMIN_PASSWORD", "admin123")

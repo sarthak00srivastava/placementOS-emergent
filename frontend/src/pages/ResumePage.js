@@ -9,13 +9,111 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Progress } from "@/components/ui/progress";
 import { Badge } from "@/components/ui/badge";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { FileText, Upload, Trash2, Brain, CheckCircle, XCircle, Lightbulb, Loader2 } from "lucide-react";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { FileText, Upload, Trash2, Brain, CheckCircle, XCircle, Lightbulb, Loader2, GitCompareArrows, ArrowUp, ArrowDown, Minus } from "lucide-react";
 
 const MODELS = [
-  { id: "gpt-5.2", label: "GPT-5.2", provider: "OpenAI", color: "bg-green-50 border-green-200 text-green-700" },
-  { id: "claude-sonnet-4.5", label: "Claude Sonnet 4.5", provider: "Anthropic", color: "bg-orange-50 border-orange-200 text-orange-700" },
-  { id: "gemini-3-flash", label: "Gemini 3 Flash", provider: "Google", color: "bg-blue-50 border-blue-200 text-blue-700" },
+  { id: "gpt-5.2", label: "GPT-5.2", provider: "OpenAI" },
+  { id: "claude-sonnet-4.5", label: "Claude Sonnet 4.5", provider: "Anthropic" },
+  { id: "gemini-3-flash", label: "Gemini 3 Flash", provider: "Google" },
 ];
+
+function ComparePanel({ resumes, open, onClose }) {
+  const [id1, setId1] = useState("");
+  const [id2, setId2] = useState("");
+  const [result, setResult] = useState(null);
+  const [loading, setLoading] = useState(false);
+
+  const analyzedResumes = resumes.filter((r) => r.score != null);
+
+  const handleCompare = async () => {
+    if (!id1 || !id2) return toast.error("Select two resumes to compare");
+    if (id1 === id2) return toast.error("Select two different resumes");
+    setLoading(true);
+    try {
+      const { data } = await API.get(`/resume/compare?id1=${id1}&id2=${id2}`);
+      setResult(data);
+    } catch (err) {
+      toast.error(err.response?.data?.detail || "Comparison failed");
+    } finally { setLoading(false); }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onClose}>
+      <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto">
+        <DialogHeader><DialogTitle className="font-heading flex items-center gap-2"><GitCompareArrows className="w-5 h-5 text-blue-600" />Compare Resumes</DialogTitle></DialogHeader>
+        <div className="space-y-4 mt-2">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <Label className="text-sm text-slate-700">Resume A (Older)</Label>
+              <Select value={id1} onValueChange={setId1}>
+                <SelectTrigger className="mt-1.5" data-testid="compare-resume-a"><SelectValue placeholder="Select..." /></SelectTrigger>
+                <SelectContent>{analyzedResumes.map((r) => <SelectItem key={r.id} value={r.id}>{r.title} ({r.score}/100)</SelectItem>)}</SelectContent>
+              </Select>
+            </div>
+            <div>
+              <Label className="text-sm text-slate-700">Resume B (Newer)</Label>
+              <Select value={id2} onValueChange={setId2}>
+                <SelectTrigger className="mt-1.5" data-testid="compare-resume-b"><SelectValue placeholder="Select..." /></SelectTrigger>
+                <SelectContent>{analyzedResumes.map((r) => <SelectItem key={r.id} value={r.id}>{r.title} ({r.score}/100)</SelectItem>)}</SelectContent>
+              </Select>
+            </div>
+          </div>
+          <Button onClick={handleCompare} disabled={loading} className="bg-blue-600 hover:bg-blue-700 text-white" data-testid="compare-btn">
+            {loading ? <><Loader2 className="w-4 h-4 mr-1.5 animate-spin" />Comparing...</> : "Compare"}
+          </Button>
+
+          {result && (
+            <div className="space-y-4 animate-slide-up">
+              <div className="grid grid-cols-2 gap-4">
+                <div className="bg-slate-50 rounded-lg p-4 text-center">
+                  <div className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">Resume A</div>
+                  <div className="text-2xl font-bold text-slate-700 font-heading">{result.resume1?.score ?? "—"}</div>
+                  <div className="text-xs text-slate-500">{result.resume1?.title}</div>
+                  {result.resume1?.model_used && <Badge variant="outline" className="text-xs mt-1">{result.resume1.model_used}</Badge>}
+                </div>
+                <div className="bg-slate-50 rounded-lg p-4 text-center">
+                  <div className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">Resume B</div>
+                  <div className="text-2xl font-bold text-slate-700 font-heading">{result.resume2?.score ?? "—"}</div>
+                  <div className="text-xs text-slate-500">{result.resume2?.title}</div>
+                  {result.resume2?.model_used && <Badge variant="outline" className="text-xs mt-1">{result.resume2.model_used}</Badge>}
+                </div>
+              </div>
+
+              <div className="bg-white border border-slate-200 rounded-lg p-4 text-center">
+                <div className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">Score Change</div>
+                <div className={`text-3xl font-bold font-heading flex items-center justify-center gap-1 ${result.score_delta > 0 ? "text-emerald-600" : result.score_delta < 0 ? "text-red-600" : "text-slate-500"}`}>
+                  {result.score_delta > 0 ? <ArrowUp className="w-6 h-6" /> : result.score_delta < 0 ? <ArrowDown className="w-6 h-6" /> : <Minus className="w-6 h-6" />}
+                  {result.score_delta > 0 ? "+" : ""}{result.score_delta}
+                </div>
+              </div>
+
+              {result.new_strengths?.length > 0 && (
+                <div>
+                  <Label className="text-xs font-semibold text-emerald-700 flex items-center gap-1 mb-2"><CheckCircle className="w-3.5 h-3.5" />New Strengths in B</Label>
+                  <div className="flex flex-wrap gap-1.5">{result.new_strengths.map((s, i) => <Badge key={i} variant="outline" className="text-xs bg-emerald-50 text-emerald-700 border-emerald-200">{s}</Badge>)}</div>
+                </div>
+              )}
+              {result.resolved_weaknesses?.length > 0 && (
+                <div>
+                  <Label className="text-xs font-semibold text-blue-700 flex items-center gap-1 mb-2"><Lightbulb className="w-3.5 h-3.5" />Resolved Weaknesses</Label>
+                  <div className="flex flex-wrap gap-1.5">{result.resolved_weaknesses.map((w, i) => <Badge key={i} variant="outline" className="text-xs bg-blue-50 text-blue-700 border-blue-200 line-through">{w}</Badge>)}</div>
+                </div>
+              )}
+              {result.new_weaknesses?.length > 0 && (
+                <div>
+                  <Label className="text-xs font-semibold text-red-700 flex items-center gap-1 mb-2"><XCircle className="w-3.5 h-3.5" />New Weaknesses in B</Label>
+                  <div className="flex flex-wrap gap-1.5">{result.new_weaknesses.map((w, i) => <Badge key={i} variant="outline" className="text-xs bg-red-50 text-red-700 border-red-200">{w}</Badge>)}</div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
 
 export default function ResumePage() {
   const [resumes, setResumes] = useState([]);
@@ -25,6 +123,7 @@ export default function ResumePage() {
   const [uploading, setUploading] = useState(false);
   const [analyzingId, setAnalyzingId] = useState(null);
   const [selectedResume, setSelectedResume] = useState(null);
+  const [compareOpen, setCompareOpen] = useState(false);
 
   const loadResumes = useCallback(() => {
     API.get("/resume").then(({ data }) => setResumes(data)).catch(() => {});
@@ -41,11 +140,7 @@ export default function ResumePage() {
       setTextContent("");
       setTextTitle("");
       loadResumes();
-    } catch (err) {
-      toast.error(err.response?.data?.detail || "Upload failed");
-    } finally {
-      setUploading(false);
-    }
+    } catch (err) { toast.error(err.response?.data?.detail || "Upload failed"); } finally { setUploading(false); }
   };
 
   const handleFileUpload = async (e) => {
@@ -58,12 +153,7 @@ export default function ResumePage() {
       await API.post("/resume/upload-file", formData, { headers: { "Content-Type": "multipart/form-data" } });
       toast.success("File uploaded and text extracted!");
       loadResumes();
-    } catch (err) {
-      toast.error(err.response?.data?.detail || "Upload failed");
-    } finally {
-      setUploading(false);
-      e.target.value = "";
-    }
+    } catch (err) { toast.error(err.response?.data?.detail || "Upload failed"); } finally { setUploading(false); e.target.value = ""; }
   };
 
   const handleAnalyze = async (resumeId) => {
@@ -73,30 +163,30 @@ export default function ResumePage() {
       setSelectedResume(data);
       toast.success("Analysis complete!");
       loadResumes();
-    } catch (err) {
-      toast.error(err.response?.data?.detail || "Analysis failed");
-    } finally {
-      setAnalyzingId(null);
-    }
+    } catch (err) { toast.error(err.response?.data?.detail || "Analysis failed"); } finally { setAnalyzingId(null); }
   };
 
   const handleDelete = async (id) => {
-    try {
-      await API.delete(`/resume/${id}`);
-      toast.success("Deleted");
-      if (selectedResume?.id === id) setSelectedResume(null);
-      loadResumes();
-    } catch (err) {
-      toast.error("Delete failed");
-    }
+    try { await API.delete(`/resume/${id}`); toast.success("Deleted"); if (selectedResume?.id === id) setSelectedResume(null); loadResumes(); } catch { toast.error("Delete failed"); }
   };
+
+  const analyzedCount = resumes.filter((r) => r.score != null).length;
 
   return (
     <div className="space-y-6 animate-fade-in" data-testid="resume-page">
-      <div>
-        <h1 className="text-2xl font-bold text-slate-900 font-heading">Resume Analyzer</h1>
-        <p className="text-slate-500 mt-1 text-sm">Upload your resume and get AI-powered feedback</p>
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900 font-heading">Resume Analyzer</h1>
+          <p className="text-slate-500 mt-1 text-sm">Upload your resume and get AI-powered feedback</p>
+        </div>
+        {analyzedCount >= 2 && (
+          <Button variant="outline" onClick={() => setCompareOpen(true)} className="border-slate-300 text-slate-700" data-testid="open-compare-btn">
+            <GitCompareArrows className="w-4 h-4 mr-1.5" /> Compare Versions
+          </Button>
+        )}
       </div>
+
+      <ComparePanel resumes={resumes} open={compareOpen} onClose={() => setCompareOpen(false)} />
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 space-y-4">
@@ -129,10 +219,7 @@ export default function ResumePage() {
               {MODELS.map((m) => (
                 <label key={m.id} className={`flex items-center gap-3 p-3 border rounded-lg cursor-pointer transition-all duration-200 ${selectedModel === m.id ? "border-blue-500 bg-blue-50 ring-1 ring-blue-500" : "border-slate-200 hover:border-slate-300"}`} data-testid={`model-option-${m.id}`}>
                   <RadioGroupItem value={m.id} />
-                  <div>
-                    <div className="text-sm font-medium text-slate-900">{m.label}</div>
-                    <div className="text-xs text-slate-500">{m.provider}</div>
-                  </div>
+                  <div><div className="text-sm font-medium text-slate-900">{m.label}</div><div className="text-xs text-slate-500">{m.provider}</div></div>
                 </label>
               ))}
             </RadioGroup>
