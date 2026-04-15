@@ -154,6 +154,7 @@ class SessionRequest(BaseModel):
 class ResumeTextRequest(BaseModel):
     content: str
     title: Optional[str] = "Untitled Resume"
+    role_tag: Optional[str] = ""
 
 class AnalyzeRequest(BaseModel):
     model: str = "gpt-5.2"
@@ -218,6 +219,8 @@ class OptimizeRequest(BaseModel):
     sections: List[SectionData]
     total_lines: int = 45
     target_role: Optional[str] = ""
+    role_tag: Optional[str] = ""
+    jd_text: Optional[str] = ""
     model: str = "gpt-5.2"
 
 class JDMatchRequest(BaseModel):
@@ -229,6 +232,9 @@ class ResumeVersionCreate(BaseModel):
     name: str
     content: str
     notes: Optional[str] = ""
+    role_tag: Optional[str] = ""
+    version_type: Optional[str] = "user_edited"
+    is_default: Optional[bool] = False
 
 class RecruiterReviewRequest(BaseModel):
     target_company: Optional[str] = ""
@@ -420,6 +426,8 @@ async def upload_resume_text(req: ResumeTextRequest, request: Request):
     doc = {
         "id": resume_id, "user_id": user["user_id"], "title": req.title,
         "content": req.content, "filename": None, "storage_path": None,
+        "role_tag": req.role_tag or "", "parent_resume_id": None,
+        "version_number": 1, "is_default": True, "version_type": "original",
         "score": None, "feedback": None, "model_used": None,
         "created_at": datetime.now(timezone.utc).isoformat()
     }
@@ -453,6 +461,8 @@ async def upload_resume_file(request: Request, file: UploadFile = File(...)):
     doc = {
         "id": resume_id, "user_id": user["user_id"], "title": file.filename,
         "content": content, "filename": file.filename, "storage_path": storage_path,
+        "role_tag": "", "parent_resume_id": None,
+        "version_number": 1, "is_default": True, "version_type": "original",
         "score": None, "feedback": None, "model_used": None,
         "created_at": datetime.now(timezone.utc).isoformat()
     }
@@ -464,6 +474,56 @@ async def upload_resume_file(request: Request, file: UploadFile = File(...)):
 async def list_resumes(request: Request):
     user = await get_current_user(request)
     return await db.resumes.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", -1).to_list(100)
+
+# role-based filter + by-role grouping
+@api_router.get("/resume/by-role")
+async def get_resumes_by_role(request: Request):
+    user = await get_current_user(request)
+    resumes = await db.resumes.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", -1).to_list(500)
+    grouped = {}
+    for r in resumes:
+        tag = r.get("role_tag") or "Untagged"
+        grouped.setdefault(tag, []).append(r)
+    return grouped
+
+@api_router.patch("/resume/{resume_id}/role-tag")
+async def update_resume_role_tag(resume_id: str, request: Request):
+    user = await get_current_user(request)
+    body = await request.json()
+    role_tag = body.get("role_tag", "")
+    result = await db.resumes.update_one({"id": resume_id, "user_id": user["user_id"]}, {"$set": {"role_tag": role_tag}})
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Resume not found")
+    return await db.resumes.find_one({"id": resume_id}, {"_id": 0})
+
+@api_router.patch("/resume/{resume_id}/set-default")
+async def set_default_resume(resume_id: str, request: Request):
+    user = await get_current_user(request)
+    resume = await db.resumes.find_one({"id": resume_id, "user_id": user["user_id"]}, {"_id": 0})
+    if not resume:
+        raise HTTPException(status_code=404, detail="Resume not found")
+    role_tag = resume.get("role_tag") or ""
+    if role_tag:
+        await db.resumes.update_many({"user_id": user["user_id"], "role_tag": role_tag}, {"$set": {"is_default": False}})
+    else:
+        await db.resumes.update_many({"user_id": user["user_id"], "role_tag": {"$in": ["", None]}}, {"$set": {"is_default": False}})
+    await db.resumes.update_one({"id": resume_id}, {"$set": {"is_default": True}})
+    return await db.resumes.find_one({"id": resume_id}, {"_id": 0})
+
+@api_router.get("/resume/{resume_id}/export-pdf")
+async def export_resume_pdf(resume_id: str, request: Request):
+    user = await get_current_user(request)
+    resume = await db.resumes.find_one({"id": resume_id, "user_id": user["user_id"]}, {"_id": 0})
+    if not resume:
+        raise HTTPException(status_code=404, detail="Resume not found")
+    content = resume.get("content", "")
+    title = resume.get("title", "Resume")
+    html = f"""<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+@page{{size:A4;margin:20mm}}body{{font-family:'Segoe UI',Tahoma,sans-serif;font-size:11pt;line-height:1.4;color:#222;max-width:170mm}}
+h1{{font-size:16pt;margin:0 0 4pt}}h2{{font-size:12pt;border-bottom:1px solid #666;padding-bottom:2pt;margin:10pt 0 4pt}}
+ul{{margin:2pt 0;padding-left:16pt}}li{{margin:1pt 0}}p{{margin:2pt 0}}
+</style></head><body>{''.join(f'<p>{line}</p>' if line.strip() else '' for line in content.split(chr(10)))}</body></html>"""
+    return FastAPIResponse(content=html, media_type="text/html", headers={"Content-Disposition": f'attachment; filename="{title}.html"'})
 
 # IMPORTANT: /resume/compare MUST be before /resume/{resume_id} to avoid route conflict
 @api_router.get("/resume/compare")
@@ -679,10 +739,33 @@ Resume Sections:
             "original_sections": [s.model_dump() for s in req.sections],
             "optimized": result, "total_lines_target": req.total_lines,
             "model_used": req.model, "target_role": req.target_role or "",
+            "role_tag": req.role_tag or "", "jd_text": req.jd_text or "",
             "created_at": datetime.now(timezone.utc).isoformat()
         }
         await db.resume_optimizations.insert_one(doc)
         doc.pop("_id", None)
+        # #1 CRITICAL: Create NEW resume object from optimized output
+        optimized_content = "\n\n".join(f"## {s['section']}\n{s['content']}" for s in (result.get("sections") or []) if s.get("content"))
+        if optimized_content.strip():
+            parent = resume
+            role_tag = req.role_tag or parent.get("role_tag") or ""
+            parent_id = parent.get("parent_resume_id") or resume_id
+            ver_count = await db.resumes.count_documents({"user_id": user["user_id"], "parent_resume_id": parent_id}) + 1
+            new_resume_id = str(uuid.uuid4())
+            new_doc = {
+                "id": new_resume_id, "user_id": user["user_id"],
+                "title": f"{parent.get('title','Resume')} - Optimized v{ver_count}",
+                "content": optimized_content, "filename": None, "storage_path": None,
+                "role_tag": role_tag, "parent_resume_id": parent_id,
+                "version_number": ver_count + 1, "is_default": False,
+                "version_type": "system_generated",
+                "score": None, "feedback": None, "model_used": req.model,
+                "jd_text": req.jd_text or "", "jd_keywords": "",
+                "created_at": datetime.now(timezone.utc).isoformat()
+            }
+            await db.resumes.insert_one(new_doc)
+            new_doc.pop("_id", None)
+            doc["new_resume_id"] = new_resume_id
         return doc
     except Exception as e:
         logger.error(f"Optimization error: {e}")
@@ -752,10 +835,20 @@ async def create_version(resume_id: str, req: ResumeVersionCreate, request: Requ
     if not resume:
         raise HTTPException(status_code=404, detail="Resume not found")
     version_num = await db.resume_versions.count_documents({"resume_id": resume_id, "user_id": user["user_id"]}) + 1
+    # If marking as default, unset previous defaults for same role
+    if req.is_default:
+        role_tag = req.role_tag or resume.get("role_tag") or ""
+        await db.resume_versions.update_many(
+            {"user_id": user["user_id"], "resume_id": resume_id, "role_tag": role_tag},
+            {"$set": {"is_default": False}}
+        )
     doc = {
         "id": str(uuid.uuid4()), "user_id": user["user_id"], "resume_id": resume_id,
         "version": version_num, "name": req.name or f"Version {version_num}",
         "content": req.content, "notes": req.notes or "",
+        "role_tag": req.role_tag or resume.get("role_tag") or "",
+        "version_type": req.version_type or "user_edited",
+        "is_default": req.is_default or False,
         "created_at": datetime.now(timezone.utc).isoformat()
     }
     await db.resume_versions.insert_one(doc)
@@ -925,15 +1018,21 @@ async def get_dashboard(request: Request):
     for a in apps:
         s = a.get("status", "Unknown")
         status_breakdown[s] = status_breakdown.get(s, 0) + 1
-    resumes = await db.resumes.find({"user_id": uid, "score": {"$ne": None}}, {"_id": 0, "score": 1, "model_used": 1, "created_at": 1}).sort("created_at", -1).to_list(10)
-    latest_score = resumes[0]["score"] if resumes else None
+    all_resumes = await db.resumes.find({"user_id": uid}, {"_id": 0}).sort("created_at", -1).to_list(500)
+    resumes_by_role = {}
+    for r in all_resumes:
+        tag = r.get("role_tag") or "Untagged"
+        resumes_by_role.setdefault(tag, []).append({"id": r["id"], "title": r.get("title"), "score": r.get("score"), "is_default": r.get("is_default", False), "version_type": r.get("version_type", "original"), "version_number": r.get("version_number", 1)})
+    scored = [r for r in all_resumes if r.get("score") is not None]
+    latest_score = scored[0]["score"] if scored else None
     recent_apps = sorted(apps, key=lambda x: x.get("created_at", ""), reverse=True)[:5]
     return {
         "total_applications": total_apps,
         "status_breakdown": status_breakdown,
-        "total_resumes": await db.resumes.count_documents({"user_id": uid}),
+        "total_resumes": len(all_resumes),
         "latest_resume_score": latest_score,
         "recent_applications": recent_apps,
+        "resumes_by_role": resumes_by_role,
         "user": user
     }
 

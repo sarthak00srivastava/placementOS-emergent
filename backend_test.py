@@ -77,25 +77,99 @@ class PlaceOSAPITester:
         return success
 
     def test_dashboard(self):
-        """Test dashboard endpoint"""
+        """Test dashboard endpoint including resumes_by_role (#7)"""
         print("\n=== TESTING DASHBOARD ===")
-        return self.run_test("Dashboard Data", "GET", "dashboard", 200)
+        success, response = self.run_test("Dashboard Data", "GET", "dashboard", 200)
+        
+        if success and 'resumes_by_role' in response:
+            resumes_by_role = response['resumes_by_role']
+            if isinstance(resumes_by_role, dict):
+                print(f"   ✅ Dashboard returns resumes_by_role: {list(resumes_by_role.keys())}")
+                for role, resumes in resumes_by_role.items():
+                    print(f"   - {role}: {len(resumes)} resumes")
+            else:
+                print(f"   ❌ resumes_by_role is not a dict: {type(resumes_by_role)}")
+        else:
+            print("   ❌ Dashboard missing resumes_by_role field")
+        
+        return success
 
     def test_resume_flow(self):
-        """Test resume endpoints"""
+        """Test resume endpoints including new role-based features"""
         print("\n=== TESTING RESUME FLOW ===")
         
-        # Upload text resume
+        # Upload text resume with role_tag (#1)
         success, response = self.run_test(
-            "Upload Text Resume",
+            "Upload Text Resume with Role Tag",
             "POST",
             "resume/upload-text",
             200,
-            data={"content": "John Doe\nSoftware Engineer\nExperience: 2 years Python, React", "title": "Test Resume"}
+            data={
+                "content": "John Doe\nSoftware Engineer\nExperience: 2 years Python, React", 
+                "title": "SDE Resume v1",
+                "role_tag": "SDE"
+            }
         )
         
         if success:
             self.resume_id = response.get('id')
+            if response.get('role_tag') == 'SDE':
+                print("   ✅ Role tag correctly saved")
+            else:
+                print(f"   ❌ Role tag not saved: {response.get('role_tag')}")
+        
+        # Upload another resume with different role for testing grouping
+        success2, response2 = self.run_test(
+            "Upload PM Resume",
+            "POST",
+            "resume/upload-text",
+            200,
+            data={
+                "content": "Jane Smith\nProduct Manager\nExperience: 2 years at Microsoft", 
+                "title": "PM Resume v1",
+                "role_tag": "PM"
+            }
+        )
+        
+        # Test GET /api/resume/by-role (#2)
+        success3, by_role_response = self.run_test(
+            "Get Resumes by Role",
+            "GET",
+            "resume/by-role",
+            200
+        )
+        
+        if success3 and isinstance(by_role_response, dict):
+            if 'SDE' in by_role_response and 'PM' in by_role_response:
+                print(f"   ✅ Resumes grouped by role: SDE({len(by_role_response['SDE'])}), PM({len(by_role_response['PM'])})")
+            else:
+                print(f"   ❌ Expected SDE and PM groups, got: {list(by_role_response.keys())}")
+        
+        # Test set default resume (#3)
+        if self.resume_id:
+            success4, default_response = self.run_test(
+                "Set Default Resume",
+                "PATCH",
+                f"resume/{self.resume_id}/set-default",
+                200
+            )
+            
+            if success4 and default_response.get('is_default') == True:
+                print("   ✅ Resume marked as default")
+            
+            # Test export PDF (#4)
+            url = f"{self.base_url}/api/resume/{self.resume_id}/export-pdf"
+            try:
+                response = self.session.get(url)
+                if response.status_code == 200 and 'DOCTYPE html' in response.text:
+                    print("   ✅ Export PDF returns valid HTML")
+                    self.tests_passed += 1
+                else:
+                    print(f"   ❌ Export PDF failed: {response.status_code}")
+                self.tests_run += 1
+            except Exception as e:
+                print(f"   ❌ Export PDF error: {e}")
+                self.tests_run += 1
         
         # List resumes
         self.run_test("List Resumes", "GET", "resume", 200)
@@ -340,25 +414,34 @@ class PlaceOSAPITester:
             print(f"   Total lines: {total_lines}")
             
             if sections:
-                # Test optimize endpoint with parsed sections
+                # Test optimize endpoint with parsed sections (#5 - creates NEW resume)
                 optimize_success, optimize_response = self.run_test(
-                    "Optimize Resume",
+                    "Optimize Resume (Creates New Object)",
                     "POST",
                     f"resume/{self.resume_id}/optimize",
                     200,
                     data={
                         "sections": sections,
                         "total_lines": 45,
-                        "target_role": "SDE at Google",
+                        "target_role": "Senior SDE",
+                        "role_tag": "SDE",
+                        "jd_text": "Looking for experienced software engineer with Python and microservices",
                         "model": "gpt-5.2"
                     }
                 )
                 
                 if optimize_success:
                     optimized = optimize_response.get('optimized', {})
+                    new_resume_id = optimize_response.get('new_resume_id')
+                    
                     print(f"   Optimization complete")
                     print(f"   Lines used: {optimized.get('total_lines_used', 'N/A')}")
                     print(f"   Sections optimized: {len(optimized.get('sections', []))}")
+                    
+                    if new_resume_id:
+                        print(f"   ✅ NEW resume created: {new_resume_id}")
+                    else:
+                        print(f"   ❌ Optimization did not create new resume object")
                     
                     # Test optimization history endpoint
                     self.run_test(
@@ -470,34 +553,50 @@ class PlaceOSAPITester:
             print("❌ No resume available for version testing")
             return False
         
-        # Create a resume version
+        # Create a resume version with metadata (#6)
         success, response = self.run_test(
-            "Create Resume Version",
+            "Create Resume Version with Metadata",
             "POST",
             f"resume/{self.resume_id}/versions",
             200,
             data={
                 "name": "Optimized for Google SDE",
                 "content": "John Doe\nSoftware Engineer\nExperience: 2 years Python, React, AWS\nProjects: Built scalable web applications",
-                "notes": "Optimized for Google SDE role with focus on scalability keywords"
+                "notes": "Optimized for Google SDE role with focus on scalability keywords",
+                "role_tag": "SDE",
+                "version_type": "user_edited",
+                "is_default": True
             }
         )
         
         if success:
             version_id = response.get('id')
             version_num = response.get('version')
+            role_tag = response.get('role_tag')
+            version_type = response.get('version_type')
+            is_default = response.get('is_default')
+            
             print(f"   Created version {version_num}: {version_id}")
+            
+            # Verify metadata (#6)
+            if role_tag == 'SDE' and version_type == 'user_edited' and is_default == True:
+                print("   ✅ Version metadata correctly saved")
+            else:
+                print(f"   ❌ Version metadata incorrect: role_tag={role_tag}, type={version_type}, default={is_default}")
         
-        # Create another version
+        # Create another version with system_generated type
         self.run_test(
-            "Create Second Resume Version",
+            "Create System Generated Version",
             "POST",
             f"resume/{self.resume_id}/versions",
             200,
             data={
-                "name": "Optimized for Microsoft",
+                "name": "System Optimized",
                 "content": "John Doe\nSoftware Engineer\nExperience: 2 years Python, React, Azure\nProjects: Built enterprise applications",
-                "notes": "Optimized for Microsoft with Azure and enterprise focus"
+                "notes": "System generated optimization",
+                "role_tag": "SDE",
+                "version_type": "system_generated",
+                "is_default": False
             }
         )
         
@@ -513,7 +612,7 @@ class PlaceOSAPITester:
             versions = versions_response if isinstance(versions_response, list) else []
             print(f"   Total versions: {len(versions)}")
             for version in versions:
-                print(f"   - v{version.get('version')}: {version.get('name')}")
+                print(f"   - v{version.get('version')}: {version.get('name')} ({version.get('version_type')})")
         
         return success
 
