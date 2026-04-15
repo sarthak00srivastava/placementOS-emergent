@@ -65,7 +65,7 @@ export default function Navbar() {
                 <DropdownMenuItem onClick={() => navigate("/profile")} data-testid="menu-profile">
                   <User className="w-4 h-4 mr-2" strokeWidth={1.5} /> Profile
                 </DropdownMenuItem>
-                <DropdownMenuItem onClick={async () => { await logout(); navigate("/login"); }} data-testid="menu-logout">
+                <DropdownMenuItem onClick={async () => { await logout(); navigate("/", { replace: true }); }} data-testid="menu-logout">
                   <LogOut className="w-4 h-4 mr-2" strokeWidth={1.5} /> Logout
                 </DropdownMenuItem>
               </DropdownMenuContent>
