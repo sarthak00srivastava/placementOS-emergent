@@ -11,6 +11,8 @@ import ApplicationsPage from "@/pages/ApplicationsPage";
 import CompanyPrepPage from "@/pages/CompanyPrepPage";
 import SkillGapPage from "@/pages/SkillGapPage";
 import ResumeOptimizerPage from "@/pages/ResumeOptimizerPage";
+import JDMatchPage from "@/pages/JDMatchPage";
+import RecruiterSimPage from "@/pages/RecruiterSimPage";
 import ProfilePage from "@/pages/ProfilePage";
 import { Toaster } from "@/components/ui/sonner";
 import "@/App.css";
@@ -31,6 +33,8 @@ function AppRouter() {
       <Route path="/applications" element={<ProtectedRoute><ApplicationsPage /></ProtectedRoute>} />
       <Route path="/companies" element={<ProtectedRoute><CompanyPrepPage /></ProtectedRoute>} />
       <Route path="/skills" element={<ProtectedRoute><SkillGapPage /></ProtectedRoute>} />
+      <Route path="/jd-match" element={<ProtectedRoute><JDMatchPage /></ProtectedRoute>} />
+      <Route path="/recruiter-sim" element={<ProtectedRoute><RecruiterSimPage /></ProtectedRoute>} />
       <Route path="/profile" element={<ProtectedRoute><ProfilePage /></ProtectedRoute>} />
     </Routes>
   );

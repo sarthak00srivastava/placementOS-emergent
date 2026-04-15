@@ -220,6 +220,21 @@ class OptimizeRequest(BaseModel):
     target_role: Optional[str] = ""
     model: str = "gpt-5.2"
 
+class JDMatchRequest(BaseModel):
+    resume_id: str
+    job_description: str
+    model: str = "gpt-5.2"
+
+class ResumeVersionCreate(BaseModel):
+    name: str
+    content: str
+    notes: Optional[str] = ""
+
+class RecruiterReviewRequest(BaseModel):
+    target_company: Optional[str] = ""
+    target_role: Optional[str] = ""
+    model: str = "gpt-5.2"
+
 # ---- AUTH ROUTES ----
 @api_router.post("/auth/register")
 async def register(req: RegisterRequest, response: FastAPIResponse):
@@ -679,6 +694,132 @@ async def list_optimizations(resume_id: str, request: Request):
     return await db.resume_optimizations.find(
         {"user_id": user["user_id"], "resume_id": resume_id}, {"_id": 0}
     ).sort("created_at", -1).to_list(20)
+
+# ---- JD MATCHING ----
+@api_router.post("/jd/match")
+async def match_jd(req: JDMatchRequest, request: Request):
+    user = await get_current_user(request)
+    resume = await db.resumes.find_one({"id": req.resume_id, "user_id": user["user_id"]}, {"_id": 0})
+    if not resume:
+        raise HTTPException(status_code=404, detail="Resume not found")
+    if req.model not in MODEL_MAP:
+        raise HTTPException(status_code=400, detail="Invalid model")
+    provider, model_name = MODEL_MAP[req.model]
+    try:
+        chat = LlmChat(
+            api_key=EMERGENT_LLM_KEY,
+            session_id=f"jd-{uuid.uuid4()}",
+            system_message="You are an ATS and resume-JD matching expert. Always respond with valid JSON only, no markdown."
+        )
+        chat.with_model(provider, model_name)
+        prompt = f"""Compare this resume against the job description. Respond ONLY with this JSON:
+{{"ats_score": <0-100>, "keyword_matches": ["keyword1", "keyword2"], "missing_keywords": ["keyword1", "keyword2"], "strong_matches": [{{"keyword": "kw", "context": "where it appears in resume"}}], "weak_areas": ["area1", "area2"], "optimized_bullets": [{{"original": "original bullet text", "optimized": "ATS-optimized rewrite", "keywords_added": ["kw1"]}}], "summary": "2-3 sentence assessment of fit", "recommendation": "strong_match|moderate_match|weak_match"}}
+
+Resume:
+{resume['content'][:3500]}
+
+Job Description:
+{req.job_description[:2000]}"""
+        response_text = await chat.send_message(UserMessage(text=prompt))
+        try:
+            json_start = response_text.index('{')
+            json_end = response_text.rindex('}') + 1
+            analysis = json.loads(response_text[json_start:json_end])
+        except Exception:
+            analysis = {"ats_score": 50, "keyword_matches": [], "missing_keywords": [], "strong_matches": [], "weak_areas": [], "optimized_bullets": [], "summary": response_text[:500], "recommendation": "moderate_match"}
+        doc = {
+            "id": str(uuid.uuid4()), "user_id": user["user_id"], "resume_id": req.resume_id,
+            "job_description": req.job_description[:2000], "model_used": req.model, "analysis": analysis,
+            "created_at": datetime.now(timezone.utc).isoformat()
+        }
+        await db.jd_matches.insert_one(doc)
+        doc.pop("_id", None)
+        return doc
+    except Exception as e:
+        logger.error(f"JD match error: {e}")
+        raise HTTPException(status_code=500, detail=f"Matching failed: {str(e)}")
+
+@api_router.get("/jd/history")
+async def list_jd_matches(request: Request):
+    user = await get_current_user(request)
+    return await db.jd_matches.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", -1).to_list(50)
+
+# ---- RESUME VERSIONS ----
+@api_router.post("/resume/{resume_id}/versions")
+async def create_version(resume_id: str, req: ResumeVersionCreate, request: Request):
+    user = await get_current_user(request)
+    resume = await db.resumes.find_one({"id": resume_id, "user_id": user["user_id"]}, {"_id": 0})
+    if not resume:
+        raise HTTPException(status_code=404, detail="Resume not found")
+    version_num = await db.resume_versions.count_documents({"resume_id": resume_id, "user_id": user["user_id"]}) + 1
+    doc = {
+        "id": str(uuid.uuid4()), "user_id": user["user_id"], "resume_id": resume_id,
+        "version": version_num, "name": req.name or f"Version {version_num}",
+        "content": req.content, "notes": req.notes or "",
+        "created_at": datetime.now(timezone.utc).isoformat()
+    }
+    await db.resume_versions.insert_one(doc)
+    doc.pop("_id", None)
+    return doc
+
+@api_router.get("/resume/{resume_id}/versions")
+async def list_versions(resume_id: str, request: Request):
+    user = await get_current_user(request)
+    return await db.resume_versions.find(
+        {"user_id": user["user_id"], "resume_id": resume_id}, {"_id": 0}
+    ).sort("version", -1).to_list(50)
+
+# ---- RECRUITER FEEDBACK SIMULATION ----
+@api_router.post("/resume/{resume_id}/recruiter-review")
+async def recruiter_review(resume_id: str, req: RecruiterReviewRequest, request: Request):
+    user = await get_current_user(request)
+    resume = await db.resumes.find_one({"id": resume_id, "user_id": user["user_id"]}, {"_id": 0})
+    if not resume:
+        raise HTTPException(status_code=404, detail="Resume not found")
+    if req.model not in MODEL_MAP:
+        raise HTTPException(status_code=400, detail="Invalid model")
+    provider, model_name = MODEL_MAP[req.model]
+    target = ""
+    if req.target_company:
+        target += f" at {req.target_company}"
+    if req.target_role:
+        target += f" for the {req.target_role} role"
+    try:
+        chat = LlmChat(
+            api_key=EMERGENT_LLM_KEY,
+            session_id=f"recruiter-{uuid.uuid4()}",
+            system_message="You are a senior technical recruiter at a top tech company with 10+ years of hiring experience. Always respond with valid JSON only, no markdown."
+        )
+        chat.with_model(provider, model_name)
+        prompt = f"""You are reviewing this resume as a senior recruiter{target}. Give detailed, honest feedback as if you were screening this candidate. Respond ONLY with this JSON:
+{{"decision": "shortlist|maybe|reject", "confidence": <0-100>, "first_impression": "What catches your eye in 5 seconds", "screening_time_seconds": <realistic 6-30>, "strengths": [{{"point": "strength", "impact": "high|medium|low"}}], "concerns": [{{"point": "concern", "severity": "critical|moderate|minor"}}], "questions_for_candidate": ["question1", "question2"], "compared_to_pool": "How this resume ranks vs typical applicant pool (top 10%, top 25%, average, below average)", "specific_feedback": [{{"section": "section name", "feedback": "detailed feedback", "suggestion": "what to change"}}], "would_recommend_to_hiring_manager": true/false, "summary": "3-4 sentence recruiter assessment"}}
+
+Resume:
+{resume['content'][:4000]}"""
+        response_text = await chat.send_message(UserMessage(text=prompt))
+        try:
+            json_start = response_text.index('{')
+            json_end = response_text.rindex('}') + 1
+            review = json.loads(response_text[json_start:json_end])
+        except Exception:
+            review = {"decision": "maybe", "confidence": 50, "first_impression": "Could not parse", "screening_time_seconds": 15, "strengths": [], "concerns": [], "questions_for_candidate": [], "compared_to_pool": "Unknown", "specific_feedback": [], "would_recommend_to_hiring_manager": False, "summary": response_text[:500]}
+        doc = {
+            "id": str(uuid.uuid4()), "user_id": user["user_id"], "resume_id": resume_id,
+            "target_company": req.target_company or "", "target_role": req.target_role or "",
+            "model_used": req.model, "review": review,
+            "created_at": datetime.now(timezone.utc).isoformat()
+        }
+        await db.recruiter_reviews.insert_one(doc)
+        doc.pop("_id", None)
+        return doc
+    except Exception as e:
+        logger.error(f"Recruiter review error: {e}")
+        raise HTTPException(status_code=500, detail=f"Review failed: {str(e)}")
+
+@api_router.get("/recruiter-reviews")
+async def list_recruiter_reviews(request: Request):
+    user = await get_current_user(request)
+    return await db.recruiter_reviews.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", -1).to_list(50)
 
 # ---- APPLICATION ROUTES ----
 @api_router.post("/applications")

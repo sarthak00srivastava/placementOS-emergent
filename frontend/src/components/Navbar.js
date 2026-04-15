@@ -1,6 +1,6 @@
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
-import { LayoutDashboard, FileText, Briefcase, Building2, User, LogOut, Menu, Target } from "lucide-react";
+import { LayoutDashboard, FileText, Briefcase, Building2, User, LogOut, Menu, Target, Search, UserCheck } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useState } from "react";
 
@@ -10,6 +10,8 @@ const navItems = [
   { path: "/applications", label: "Applications", icon: Briefcase },
   { path: "/companies", label: "Companies", icon: Building2 },
   { path: "/skills", label: "Skills", icon: Target },
+  { path: "/jd-match", label: "JD Match", icon: Search },
+  { path: "/recruiter-sim", label: "Recruiter", icon: UserCheck },
 ];
 
 export default function Navbar() {

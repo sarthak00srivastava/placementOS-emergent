@@ -11,7 +11,7 @@ import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ArrowLeft, Loader2, Zap, Lock, Unlock, FileText, SplitSquareHorizontal, Minus, Plus, AlertTriangle } from "lucide-react";
+import { ArrowLeft, Loader2, Zap, Lock, Unlock, FileText, SplitSquareHorizontal, Minus, Plus, AlertTriangle, Save, History } from "lucide-react";
 
 const MODELS = [
   { id: "gpt-5.2", label: "GPT-5.2", provider: "OpenAI" },
@@ -84,12 +84,17 @@ export default function ResumeOptimizerPage() {
   const [optimizing, setOptimizing] = useState(false);
   const [optimized, setOptimized] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [versions, setVersions] = useState([]);
+  const [savingVersion, setSavingVersion] = useState(false);
 
   useEffect(() => {
     let mounted = true;
     API.get(`/resume/${resumeId}`)
       .then(({ data }) => { if (mounted) { setResume(data); setLoading(false); } })
       .catch(() => { if (mounted) { setLoading(false); toast.error("Resume not found"); navigate("/resume"); } });
+    API.get(`/resume/${resumeId}/versions`)
+      .then(({ data }) => { if (mounted) setVersions(data); })
+      .catch(() => {});
     return () => { mounted = false; };
   }, [resumeId, navigate]);
 
@@ -117,6 +122,18 @@ export default function ResumeOptimizerPage() {
 
   const toggleLock = (idx) => setSections((prev) => prev.map((s, i) => i === idx ? { ...s, locked: !s.locked } : s));
   const updatePriority = (idx, val) => setSections((prev) => prev.map((s, i) => i === idx ? { ...s, priority: val[0] } : s));
+
+  const handleSaveVersion = async () => {
+    if (!optimized?.sections?.length) return toast.error("Optimize first to save a version");
+    setSavingVersion(true);
+    try {
+      const content = optimized.sections.map((s) => `## ${s.section}\n${s.content}`).join("\n\n");
+      await API.post(`/resume/${resumeId}/versions`, { name: `Optimized v${versions.length + 1}`, content, notes: optimized.compression_summary || "" });
+      toast.success("Version saved!");
+      const { data } = await API.get(`/resume/${resumeId}/versions`);
+      setVersions(data);
+    } catch (err) { toast.error("Failed to save version"); } finally { setSavingVersion(false); }
+  };
 
   const currentTotal = sections.reduce((sum, s) => sum + s.allocated_lines, 0);
   const overflow = currentTotal > totalLines;
@@ -167,7 +184,30 @@ export default function ResumeOptimizerPage() {
             <Button onClick={handleOptimize} disabled={optimizing || sections.length === 0} className="w-full bg-blue-600 hover:bg-blue-700 text-white text-sm" data-testid="fit-to-page-btn">
               {optimizing ? <><Loader2 className="w-4 h-4 mr-1.5 animate-spin" />Optimizing...</> : <><Zap className="w-4 h-4 mr-1.5" />Fit to One Page</>}
             </Button>
+            {optimized && (
+              <Button onClick={handleSaveVersion} disabled={savingVersion} variant="outline" className="w-full text-sm border-slate-300" data-testid="save-version-btn">
+                {savingVersion ? <Loader2 className="w-4 h-4 mr-1.5 animate-spin" /> : <Save className="w-4 h-4 mr-1.5" />}Save as Version
+              </Button>
+            )}
           </div>
+
+          {/* Versions */}
+          {versions.length > 0 && (
+            <div className="bg-white border border-slate-200 rounded-lg p-4" data-testid="version-history">
+              <h3 className="text-sm font-semibold text-slate-900 font-heading flex items-center gap-1.5 mb-2"><History className="w-4 h-4 text-slate-500" />Versions ({versions.length})</h3>
+              <div className="space-y-1.5 max-h-[200px] overflow-y-auto">
+                {versions.map((v) => (
+                  <div key={v.id} className="flex items-center justify-between p-2 border border-slate-100 rounded-md text-xs">
+                    <div>
+                      <div className="font-medium text-slate-900">{v.name}</div>
+                      {v.notes && <div className="text-slate-500 truncate max-w-[140px]">{v.notes}</div>}
+                    </div>
+                    <Badge variant="outline" className="text-xs">v{v.version}</Badge>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Line Budget */}
           {sections.length > 0 && (

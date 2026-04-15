@@ -408,6 +408,178 @@ class PlaceOSAPITester:
         
         return success
 
+    def test_jd_matching_flow(self):
+        """Test JD matching endpoints"""
+        print("\n=== TESTING JD MATCHING FLOW ===")
+        
+        if not self.resume_id:
+            print("❌ No resume available for JD matching")
+            return False
+        
+        # Test JD matching
+        job_description = """
+        Software Engineer - Full Stack
+        
+        We are looking for a talented Software Engineer to join our team.
+        
+        Requirements:
+        - 2+ years of experience in Python, JavaScript
+        - Experience with React, Node.js
+        - Knowledge of databases (SQL, NoSQL)
+        - Experience with cloud platforms (AWS, GCP)
+        - Strong problem-solving skills
+        - Bachelor's degree in Computer Science or related field
+        
+        Responsibilities:
+        - Develop and maintain web applications
+        - Collaborate with cross-functional teams
+        - Write clean, maintainable code
+        - Participate in code reviews
+        """
+        
+        success, response = self.run_test(
+            "JD Match Analysis",
+            "POST",
+            "jd/match",
+            200,
+            data={
+                "resume_id": self.resume_id,
+                "job_description": job_description,
+                "model": "gpt-5.2"
+            }
+        )
+        
+        if success:
+            analysis = response.get('analysis', {})
+            print(f"   ATS Score: {analysis.get('ats_score', 'N/A')}")
+            print(f"   Keyword matches: {len(analysis.get('keyword_matches', []))}")
+            print(f"   Missing keywords: {len(analysis.get('missing_keywords', []))}")
+            print(f"   Optimized bullets: {len(analysis.get('optimized_bullets', []))}")
+            print(f"   Recommendation: {analysis.get('recommendation', 'N/A')}")
+        
+        # Test JD match history
+        self.run_test("List JD Match History", "GET", "jd/history", 200)
+        
+        return success
+
+    def test_resume_versions_flow(self):
+        """Test resume versions endpoints"""
+        print("\n=== TESTING RESUME VERSIONS FLOW ===")
+        
+        if not self.resume_id:
+            print("❌ No resume available for version testing")
+            return False
+        
+        # Create a resume version
+        success, response = self.run_test(
+            "Create Resume Version",
+            "POST",
+            f"resume/{self.resume_id}/versions",
+            200,
+            data={
+                "name": "Optimized for Google SDE",
+                "content": "John Doe\nSoftware Engineer\nExperience: 2 years Python, React, AWS\nProjects: Built scalable web applications",
+                "notes": "Optimized for Google SDE role with focus on scalability keywords"
+            }
+        )
+        
+        if success:
+            version_id = response.get('id')
+            version_num = response.get('version')
+            print(f"   Created version {version_num}: {version_id}")
+        
+        # Create another version
+        self.run_test(
+            "Create Second Resume Version",
+            "POST",
+            f"resume/{self.resume_id}/versions",
+            200,
+            data={
+                "name": "Optimized for Microsoft",
+                "content": "John Doe\nSoftware Engineer\nExperience: 2 years Python, React, Azure\nProjects: Built enterprise applications",
+                "notes": "Optimized for Microsoft with Azure and enterprise focus"
+            }
+        )
+        
+        # List resume versions
+        success, versions_response = self.run_test(
+            "List Resume Versions",
+            "GET",
+            f"resume/{self.resume_id}/versions",
+            200
+        )
+        
+        if success:
+            versions = versions_response if isinstance(versions_response, list) else []
+            print(f"   Total versions: {len(versions)}")
+            for version in versions:
+                print(f"   - v{version.get('version')}: {version.get('name')}")
+        
+        return success
+
+    def test_recruiter_simulation_flow(self):
+        """Test recruiter feedback simulation endpoints"""
+        print("\n=== TESTING RECRUITER SIMULATION FLOW ===")
+        
+        if not self.resume_id:
+            print("❌ No resume available for recruiter simulation")
+            return False
+        
+        # Test recruiter review
+        success, response = self.run_test(
+            "Recruiter Review Simulation",
+            "POST",
+            f"resume/{self.resume_id}/recruiter-review",
+            200,
+            data={
+                "target_company": "Google",
+                "target_role": "SDE",
+                "model": "gpt-5.2"
+            }
+        )
+        
+        if success:
+            review = response.get('review', {})
+            print(f"   Decision: {review.get('decision', 'N/A')}")
+            print(f"   Confidence: {review.get('confidence', 'N/A')}%")
+            print(f"   Screening time: {review.get('screening_time_seconds', 'N/A')}s")
+            print(f"   Strengths: {len(review.get('strengths', []))}")
+            print(f"   Concerns: {len(review.get('concerns', []))}")
+            print(f"   Questions: {len(review.get('questions_for_candidate', []))}")
+            print(f"   Would recommend to HM: {review.get('would_recommend_to_hiring_manager', 'N/A')}")
+        
+        # Test another review with different company
+        self.run_test(
+            "Recruiter Review for Microsoft",
+            "POST",
+            f"resume/{self.resume_id}/recruiter-review",
+            200,
+            data={
+                "target_company": "Microsoft",
+                "target_role": "Software Engineer",
+                "model": "gpt-5.2"
+            }
+        )
+        
+        # Test recruiter reviews history
+        success, history_response = self.run_test(
+            "List Recruiter Reviews",
+            "GET",
+            "recruiter-reviews",
+            200
+        )
+        
+        if success:
+            reviews = history_response if isinstance(history_response, list) else []
+            print(f"   Total reviews: {len(reviews)}")
+            for review in reviews:
+                company = review.get('target_company', 'General')
+                role = review.get('target_role', 'N/A')
+                decision = review.get('review', {}).get('decision', 'N/A')
+                print(f"   - {company} {role}: {decision}")
+        
+        return success
+
     def cleanup(self):
         """Clean up test data"""
         print("\n=== CLEANUP ===")
@@ -443,6 +615,9 @@ def main():
         tester.test_models_endpoint()
         tester.test_resume_flow()
         tester.test_resume_optimizer_flow()  # Test new CROE endpoints
+        tester.test_jd_matching_flow()  # Test new JD matching endpoints
+        tester.test_resume_versions_flow()  # Test new resume versions endpoints
+        tester.test_recruiter_simulation_flow()  # Test new recruiter simulation endpoints
         tester.test_applications_flow()
         tester.test_application_status_history()  # Test new status history feature
         tester.test_skill_gap_flow()  # Test new skill gap analyzer
