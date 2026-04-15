@@ -203,6 +203,23 @@ class SkillGapRequest(BaseModel):
     target_role: Optional[str] = ""
     model: str = "gpt-5.2"
 
+class SectionData(BaseModel):
+    section: str
+    content: str
+    allocated_lines: int = 0
+    min_lines: int = 2
+    priority: float = 0.5
+    locked: bool = False
+
+class ParseSectionsRequest(BaseModel):
+    model: str = "gpt-5.2"
+
+class OptimizeRequest(BaseModel):
+    sections: List[SectionData]
+    total_lines: int = 45
+    target_role: Optional[str] = ""
+    model: str = "gpt-5.2"
+
 # ---- AUTH ROUTES ----
 @api_router.post("/auth/register")
 async def register(req: RegisterRequest, response: FastAPIResponse):
@@ -558,6 +575,110 @@ Resume:
 async def list_skill_analyses(request: Request):
     user = await get_current_user(request)
     return await db.skill_analyses.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", -1).to_list(50)
+
+# ---- RESUME OPTIMIZER (CROE) ----
+@api_router.post("/resume/{resume_id}/parse-sections")
+async def parse_resume_sections(resume_id: str, req: ParseSectionsRequest, request: Request):
+    user = await get_current_user(request)
+    resume = await db.resumes.find_one({"id": resume_id, "user_id": user["user_id"]}, {"_id": 0})
+    if not resume:
+        raise HTTPException(status_code=404, detail="Resume not found")
+    if req.model not in MODEL_MAP:
+        raise HTTPException(status_code=400, detail="Invalid model")
+    provider, model_name = MODEL_MAP[req.model]
+    try:
+        chat = LlmChat(
+            api_key=EMERGENT_LLM_KEY,
+            session_id=f"parse-{uuid.uuid4()}",
+            system_message="You are a resume structure parser. Always respond with valid JSON only, no markdown."
+        )
+        chat.with_model(provider, model_name)
+        prompt = f"""Parse the following resume into sections. For each section, count the number of lines of content.
+Respond ONLY with this JSON array, nothing else:
+[{{"section": "Section Name", "content": "full text content of the section", "allocated_lines": <number of lines>, "min_lines": 2, "priority": <0.0-1.0 based on importance for placement: Experience=1.0, Projects=0.9, Skills=0.7, Education=0.6, Others=0.4>, "locked": false}}]
+
+Common sections: Contact/Header, Summary/Objective, Experience, Projects, Skills, Education, Certifications, Achievements, Extracurriculars.
+If a section doesn't exist, don't include it. Count lines by actual content lines, not blank lines.
+
+Resume:
+{resume['content'][:5000]}"""
+        response_text = await chat.send_message(UserMessage(text=prompt))
+        try:
+            json_start = response_text.index('[')
+            json_end = response_text.rindex(']') + 1
+            sections = json.loads(response_text[json_start:json_end])
+        except Exception:
+            lines = resume['content'].split('\n')
+            sections = [{"section": "Full Resume", "content": resume['content'], "allocated_lines": len(lines), "min_lines": 5, "priority": 1.0, "locked": False}]
+        total_lines = sum(s.get("allocated_lines", 0) for s in sections)
+        return {"resume_id": resume_id, "sections": sections, "total_lines": total_lines}
+    except Exception as e:
+        logger.error(f"Parse sections error: {e}")
+        raise HTTPException(status_code=500, detail=f"Parsing failed: {str(e)}")
+
+@api_router.post("/resume/{resume_id}/optimize")
+async def optimize_resume(resume_id: str, req: OptimizeRequest, request: Request):
+    user = await get_current_user(request)
+    resume = await db.resumes.find_one({"id": resume_id, "user_id": user["user_id"]}, {"_id": 0})
+    if not resume:
+        raise HTTPException(status_code=404, detail="Resume not found")
+    if req.model not in MODEL_MAP:
+        raise HTTPException(status_code=400, detail="Invalid model")
+    provider, model_name = MODEL_MAP[req.model]
+    current_total = sum(s.allocated_lines for s in req.sections)
+    locked_sections = [s for s in req.sections if s.locked]
+    sections_text = "\n\n".join([f"### {s.section} (Lines: {s.allocated_lines}, Priority: {s.priority}, Locked: {s.locked})\n{s.content}" for s in req.sections])
+    role_context = f" targeting the role of {req.target_role}" if req.target_role else ""
+    try:
+        chat = LlmChat(
+            api_key=EMERGENT_LLM_KEY,
+            session_id=f"optimize-{uuid.uuid4()}",
+            system_message="You are editing a resume under strict constraints. Always respond with valid JSON only, no markdown."
+        )
+        chat.with_model(provider, model_name)
+        prompt = f"""You are editing a resume under strict constraints{role_context}:
+- Total lines must be at most {req.total_lines} (currently {current_total})
+- Format must not change (same structure, just content edits)
+- You may redistribute lines across UNLOCKED sections
+- Locked sections ({', '.join(s.section for s in locked_sections) or 'none'}) CANNOT be changed
+- Prioritize higher-priority sections (Experience > Projects > Skills > Education)
+- Remove or compress low-impact content if needed to fit
+- Maximize impact, clarity, and ATS keyword relevance
+- Score each bullet/line for impact (metrics, action verbs, keyword match)
+
+For each section, provide optimized content that fits within the line budget.
+Respond ONLY with this JSON, nothing else:
+{{"sections": [{{"section": "Name", "original_lines": <int>, "optimized_lines": <int>, "content": "optimized content", "changes": ["description of what changed"]}}], "total_lines_used": <int>, "compression_summary": "brief summary of changes made", "bullet_scores": [{{"text": "bullet text", "score": <0.0-1.0>}}]}}
+
+Resume Sections:
+{sections_text}"""
+        response_text = await chat.send_message(UserMessage(text=prompt))
+        try:
+            json_start = response_text.index('{')
+            json_end = response_text.rindex('}') + 1
+            result = json.loads(response_text[json_start:json_end])
+        except Exception:
+            result = {"sections": [], "total_lines_used": current_total, "compression_summary": "Could not parse optimization result", "bullet_scores": []}
+        doc = {
+            "id": str(uuid.uuid4()), "user_id": user["user_id"], "resume_id": resume_id,
+            "original_sections": [s.model_dump() for s in req.sections],
+            "optimized": result, "total_lines_target": req.total_lines,
+            "model_used": req.model, "target_role": req.target_role or "",
+            "created_at": datetime.now(timezone.utc).isoformat()
+        }
+        await db.resume_optimizations.insert_one(doc)
+        doc.pop("_id", None)
+        return doc
+    except Exception as e:
+        logger.error(f"Optimization error: {e}")
+        raise HTTPException(status_code=500, detail=f"Optimization failed: {str(e)}")
+
+@api_router.get("/resume/{resume_id}/optimizations")
+async def list_optimizations(resume_id: str, request: Request):
+    user = await get_current_user(request)
+    return await db.resume_optimizations.find(
+        {"user_id": user["user_id"], "resume_id": resume_id}, {"_id": 0}
+    ).sort("created_at", -1).to_list(20)
 
 # ---- APPLICATION ROUTES ----
 @api_router.post("/applications")

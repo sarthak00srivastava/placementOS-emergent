@@ -11,7 +11,8 @@ import { Badge } from "@/components/ui/badge";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { FileText, Upload, Trash2, Brain, CheckCircle, XCircle, Lightbulb, Loader2, GitCompareArrows, ArrowUp, ArrowDown, Minus } from "lucide-react";
+import { FileText, Upload, Trash2, Brain, CheckCircle, XCircle, Lightbulb, Loader2, GitCompareArrows, ArrowUp, ArrowDown, Minus, Zap } from "lucide-react";
+import { useNavigate } from "react-router-dom";
 
 const MODELS = [
   { id: "gpt-5.2", label: "GPT-5.2", provider: "OpenAI" },
@@ -116,6 +117,7 @@ function ComparePanel({ resumes, open, onClose }) {
 }
 
 export default function ResumePage() {
+  const navigate = useNavigate();
   const [resumes, setResumes] = useState([]);
   const [selectedModel, setSelectedModel] = useState("gpt-5.2");
   const [textContent, setTextContent] = useState("");
@@ -244,6 +246,9 @@ export default function ResumePage() {
                     <div className="flex items-center gap-2">
                       <Button size="sm" onClick={() => handleAnalyze(r.id)} disabled={analyzingId === r.id} className="bg-blue-600 hover:bg-blue-700 text-white text-xs" data-testid={`analyze-btn-${r.id}`}>
                         {analyzingId === r.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <><Brain className="w-3 h-3 mr-1" />Analyze</>}
+                      </Button>
+                      <Button size="sm" variant="outline" onClick={() => navigate(`/resume/optimizer/${r.id}`)} className="text-xs border-slate-300" data-testid={`optimize-btn-${r.id}`}>
+                        <Zap className="w-3 h-3 mr-1" />Optimize
                       </Button>
                       <Button size="sm" variant="ghost" onClick={() => handleDelete(r.id)} className="text-red-500 hover:text-red-700 hover:bg-red-50" data-testid={`delete-resume-${r.id}`}>
                         <Trash2 className="w-3 h-3" />

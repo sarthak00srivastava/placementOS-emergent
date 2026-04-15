@@ -10,6 +10,7 @@ import ResumePage from "@/pages/ResumePage";
 import ApplicationsPage from "@/pages/ApplicationsPage";
 import CompanyPrepPage from "@/pages/CompanyPrepPage";
 import SkillGapPage from "@/pages/SkillGapPage";
+import ResumeOptimizerPage from "@/pages/ResumeOptimizerPage";
 import ProfilePage from "@/pages/ProfilePage";
 import { Toaster } from "@/components/ui/sonner";
 import "@/App.css";
@@ -26,6 +27,7 @@ function AppRouter() {
       <Route path="/register" element={<RegisterPage />} />
       <Route path="/dashboard" element={<ProtectedRoute><DashboardPage /></ProtectedRoute>} />
       <Route path="/resume" element={<ProtectedRoute><ResumePage /></ProtectedRoute>} />
+      <Route path="/resume/optimizer/:resumeId" element={<ProtectedRoute><ResumeOptimizerPage /></ProtectedRoute>} />
       <Route path="/applications" element={<ProtectedRoute><ApplicationsPage /></ProtectedRoute>} />
       <Route path="/companies" element={<ProtectedRoute><CompanyPrepPage /></ProtectedRoute>} />
       <Route path="/skills" element={<ProtectedRoute><SkillGapPage /></ProtectedRoute>} />

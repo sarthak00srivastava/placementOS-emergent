@@ -316,6 +316,69 @@ class PlaceOSAPITester:
         
         return success
 
+    def test_resume_optimizer_flow(self):
+        """Test CROE (Constraint-Based Resume Optimization Engine) endpoints"""
+        print("\n=== TESTING RESUME OPTIMIZER (CROE) ===")
+        
+        if not self.resume_id:
+            print("❌ No resume available for optimization")
+            return False
+        
+        # Test parse sections endpoint
+        success, response = self.run_test(
+            "Parse Resume Sections",
+            "POST",
+            f"resume/{self.resume_id}/parse-sections",
+            200,
+            data={"model": "gpt-5.2"}
+        )
+        
+        if success:
+            sections = response.get('sections', [])
+            total_lines = response.get('total_lines', 0)
+            print(f"   Parsed {len(sections)} sections")
+            print(f"   Total lines: {total_lines}")
+            
+            if sections:
+                # Test optimize endpoint with parsed sections
+                optimize_success, optimize_response = self.run_test(
+                    "Optimize Resume",
+                    "POST",
+                    f"resume/{self.resume_id}/optimize",
+                    200,
+                    data={
+                        "sections": sections,
+                        "total_lines": 45,
+                        "target_role": "SDE at Google",
+                        "model": "gpt-5.2"
+                    }
+                )
+                
+                if optimize_success:
+                    optimized = optimize_response.get('optimized', {})
+                    print(f"   Optimization complete")
+                    print(f"   Lines used: {optimized.get('total_lines_used', 'N/A')}")
+                    print(f"   Sections optimized: {len(optimized.get('sections', []))}")
+                    
+                    # Test optimization history endpoint
+                    self.run_test(
+                        "List Optimizations",
+                        "GET",
+                        f"resume/{self.resume_id}/optimizations",
+                        200
+                    )
+                    
+                    return True
+                else:
+                    print("❌ Resume optimization failed")
+                    return False
+            else:
+                print("❌ No sections parsed")
+                return False
+        else:
+            print("❌ Section parsing failed")
+            return False
+
     def test_application_status_history(self):
         """Test application status history tracking"""
         print("\n=== TESTING APPLICATION STATUS HISTORY ===")
@@ -379,6 +442,7 @@ def main():
         tester.test_dashboard()
         tester.test_models_endpoint()
         tester.test_resume_flow()
+        tester.test_resume_optimizer_flow()  # Test new CROE endpoints
         tester.test_applications_flow()
         tester.test_application_status_history()  # Test new status history feature
         tester.test_skill_gap_flow()  # Test new skill gap analyzer
