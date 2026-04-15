@@ -86,7 +86,11 @@ export default function ResumeOptimizerPage() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    API.get(`/resume/${resumeId}`).then(({ data }) => { setResume(data); setLoading(false); }).catch(() => { toast.error("Resume not found"); navigate("/resume"); });
+    let mounted = true;
+    API.get(`/resume/${resumeId}`)
+      .then(({ data }) => { if (mounted) { setResume(data); setLoading(false); } })
+      .catch(() => { if (mounted) { setLoading(false); toast.error("Resume not found"); navigate("/resume"); } });
+    return () => { mounted = false; };
   }, [resumeId, navigate]);
 
   const handleParse = async () => {

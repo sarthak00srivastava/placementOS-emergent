@@ -1,7 +1,7 @@
 # PlaceOS - AI-Powered Placement OS
 
 ## Original Problem Statement
-Build a placement preparation platform from product.md with design ideas from replit.com, theme from LinkedIn, and LLM model choice for users.
+Build a placement preparation platform from product.md with design ideas from replit.com, theme from LinkedIn, LLM model choice, plus CROE (Constraint-Based Resume Optimization Engine) from added.md PRD.
 
 ## Architecture
 - **Backend**: FastAPI + MongoDB (motor) + emergentintegrations for LLM
@@ -10,38 +10,33 @@ Build a placement preparation platform from product.md with design ideas from re
 - **Storage**: Emergent Object Storage for resume files
 - **AI**: OpenAI GPT-5.2, Claude Sonnet 4.5, Gemini 3 Flash via Emergent LLM Key
 
-## User Personas
-- Final/pre-final year students at Tier 2/3 colleges
-- Placement coordinators
+## What's Been Implemented
 
-## What's Been Implemented (2026-04-15)
-
-### Phase 1 - MVP
-- Full auth system (JWT + Google OAuth)
-- Resume upload (text + file with object storage) and AI analysis
-- Application tracker CRUD with status management
-- Dashboard with pie chart, stats cards, recent activity
-- Company prep module with 8 seeded companies + user notes
-- Profile page with academic details
-- Landing page with bento grid features
-- LLM model selector (GPT-5.2, Claude 4.5, Gemini 3 Flash)
+### Phase 1 - MVP (2026-04-15)
+- Full auth system (JWT + Google OAuth), Resume upload (text + file), AI analysis
+- Application tracker CRUD, Dashboard with pie chart + stats, Company prep (8 seeded)
+- Profile page, Landing page, LLM model selector
 
 ### Phase 2 - Feature Additions
-- **Skill Gap Analyzer**: AI-powered skill gap analysis targeting specific companies/roles. Shows match%, current skills, required skills, gaps, and actionable recommendations with priority levels. Analysis history sidebar.
-- **Resume Version Comparison**: Side-by-side comparison of two analyzed resumes. Shows score delta, new strengths, resolved weaknesses, and new weaknesses.
-- **Application Timeline View**: Visual timeline of all application status changes with color-coded status dots, dates, and notes. Toggle between Table/Timeline views.
-- Application status_history tracking (auto-records status changes)
+- Skill Gap Analyzer, Resume Version Comparison, Application Timeline View
+
+### Phase 3 - CROE (Constraint-Based Resume Optimization Engine)
+- **Parse Sections**: AI breaks resume into structured sections (Experience, Projects, Skills, Education, etc.) with line counts and priority scores
+- **Locked Layout Editor**: Section view with priority sliders (0.0-1.0), section lock toggles, line counters per section
+- **Line Counting System**: Total line budget with overflow detection and visual progress bar
+- **Basic Redistribution**: Priority-based line reallocation across unlocked sections
+- **AI Compression**: "Fit to One Page" one-click optimization — AI rewrites, compresses, and redistributes within constraints
+- **Side-by-Side Diff**: Original vs Optimized view with change highlights, compression summary, and bullet impact scores
+- **Section Locking**: Lock sections to prevent AI modification during optimization
 
 ## Testing Results
-- Backend: 100% pass (compare endpoint route conflict fixed)
-- Frontend: 90%+ (all features accessible and functional)
+- Backend: 96.8% (30/31 passed)
+- Frontend: 95% (all features working)
 
 ## Prioritized Backlog
-### P1 (Important)
-- AI mentor chat for interview prep
-- Mock interview practice with AI scoring
-
-### P2 (Nice to have)
-- Email notifications for status changes
-- Export applications to CSV
-- Resume PDF generation with AI suggestions applied
+### P1
+- AI mentor chat, Mock interview simulation
+### P2
+- JD matching integration, Multi-version resume tracking
+- Recruiter feedback simulation, Role-specific optimization
+- Email notifications, Export to CSV
