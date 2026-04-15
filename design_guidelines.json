@@ -1,0 +1,89 @@
+{
+  "project_name": "AI-Powered Placement OS",
+  "theme": "Light Mode (Professional LinkedIn x Clean Replit)",
+  "archetype": "Archetype 4 (Swiss & High-Contrast) modified with Professional Blue (Oxford/Cobalt)",
+  "typography": {
+    "heading_font": "Outfit",
+    "body_font": "IBM Plex Sans",
+    "font_imports": "@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=Outfit:wght@400;500;600;700&display=swap');",
+    "scales": {
+      "h1": "text-5xl md:text-6xl font-bold tracking-tight text-slate-900",
+      "h2": "text-3xl md:text-4xl font-semibold tracking-tight text-slate-800",
+      "h3": "text-xl md:text-2xl font-medium text-slate-800",
+      "body": "text-base leading-relaxed text-slate-600 font-normal",
+      "label": "text-xs font-semibold tracking-[0.1em] uppercase text-slate-500"
+    }
+  },
+  "colors": {
+    "background": {
+      "main": "#F8FAFC",
+      "surface": "#FFFFFF",
+      "glass": "bg-white/80 backdrop-blur-xl"
+    },
+    "brand": {
+      "primary": "#2563EB",
+      "primary_hover": "#1D4ED8",
+      "accent": "#0A66C2"
+    },
+    "text": {
+      "primary": "#0F172A",
+      "secondary": "#475569",
+      "muted": "#94A3B8"
+    },
+    "ui": {
+      "border": "#E2E8F0",
+      "border_hover": "#CBD5E1",
+      "divider": "#F1F5F9"
+    },
+    "status": {
+      "success": "#10B981",
+      "success_bg": "#D1FAE5",
+      "warning": "#F59E0B",
+      "warning_bg": "#FEF3C7",
+      "error": "#EF4444",
+      "error_bg": "#FEE2E2",
+      "info": "#3B82F6",
+      "info_bg": "#DBEAFE"
+    }
+  },
+  "layout": {
+    "philosophy": "Replit-inspired high density + extreme clarity. Grid Borders look. Everything lives in clearly defined containers.",
+    "marketing_page": "Bento Grid (Tetris Mode) - wide gaps (gap-8), asymmetric layout, large typography, sweeping visuals.",
+    "dashboard_app": "Bento Grid (Control Room Mode) - tight gaps (gap-4 or gap-6), strict 3-4 column grid, 1px solid borders, dense data presentation.",
+    "spacing_scale": "Use generous padding inside containers (p-6 to p-8) to prevent text collision with borders. Use margin to separate distinct sections (my-16 to my-24).",
+    "border_radius": "rounded-lg (8px) for containers, rounded-md (6px) for inputs/buttons. No extreme pill-shapes unless it's a badge."
+  },
+  "components_strategy": {
+    "navigation": "Sticky top bar, z-50, crystal glassmorphism (bg-white/80 backdrop-blur-xl), 1px bottom border (border-slate-200). Never completely transparent.",
+    "cards_and_surfaces": "Flat white background, 1px slate-200 border, no default shadow. Hover state: slight lift (-translate-y-0.5) and shadow-sm.",
+    "buttons": "Primary: Solid Cobalt Blue (#2563EB) with white text. Secondary: White background, slate border, slate text. All buttons must have explicit hover states (e.g., hover:bg-blue-700) and focus rings (focus:ring-2 focus:ring-blue-500).",
+    "forms": "Use Shadcn Form, Input, Select. Background white, border slate-200. Left-aligned labels. No generic native inputs.",
+    "tables": "Shadcn Table. Dense rows. 1px bottom border per row. Hover effect on row (hover:bg-slate-50).",
+    "llm_selector": "Use a segmented control (Radio Group styled as tabs) or small bento cards to let users select between GPT-5.2, Claude 3.5 Sonnet, Gemini Flash. Highlight active choice with a 2px blue border and subtle blue background tint.",
+    "resume_upload": "Dashed border dropzone (border-2 border-dashed border-slate-300). Hover state border turns blue (hover:border-blue-500). Center aligned icon and text.",
+    "company_prep_module": "Accordion or Tabs for separating 'Admin Seeded Notes' and 'User Added Notes'."
+  },
+  "motion_and_interactions": {
+    "hover": "All interactive elements must respond on hover (color shift or slight transform).",
+    "transitions": "Use 'transition-all duration-200 ease-in-out' universally for states.",
+    "accessibility": "Respect prefers-reduced-motion. Ensure focus states are high contrast."
+  },
+  "icons": {
+    "library": "lucide-react",
+    "usage": "Stroke width 1.5 for a clean, technical look. Size w-5 h-5 standard."
+  },
+  "media": {
+    "hero_background": "https://images.unsplash.com/photo-1759262305259-eeef48331579?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA1OTN8MHwxfHNlYXJjaHwxfHxhYnN0cmFjdCUyMGdlb21ldHJpYyUyMHdoaXRlJTIwZ3JheSUyMGNsZWFuJTIwYmFja2dyb3VuZHxlbnwwfHx8fDE3NzYyMTg5NzZ8MA&ixlib=rb-4.1.0&q=85",
+    "openai_reference": "https://images.unsplash.com/photo-1761223956853-7c7c12ebff18?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjAzOTB8MHwxfHNlYXJjaHwxfHxvcGVuYWklMjBsb2dvfGVufDB8fHx8MTc3NjIxODk3Nnww&ixlib=rb-4.1.0&q=85",
+    "office_desk": "https://images.unsplash.com/photo-1622579521534-8252f7da47fd?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA1MDZ8MHwxfHNlYXJjaHwxfHxtb2Rlcm4lMjBtaW5pbWFsaXN0JTIwb2ZmaWNlJTIwZGVza3xlbnwwfHx8fDE3NzYyMTg5NzZ8MA&ixlib=rb-4.1.0&q=85",
+    "note": "For LLM logos (Google, Anthropic, OpenAI) use Lucide icons or simple text badges if pure SVG logos aren't readily available."
+  },
+  "instructions_to_main_agent": [
+    "Apply Replit's 'Grid Borders' look: UI sections should be heavily compartmentalized using 1px slate-200 borders on pure white backgrounds.",
+    "Implement the bento grid meticulously for the Dashboard (Application Tracker stats, Skill Gaps, recent applications).",
+    "Avoid Inter font. Inject Outfit and IBM Plex Sans via index.css.",
+    "Ensure the Application Tracker uses Shadcn Tables or Data-grid, styled densely.",
+    "Use lucide-react for all icons.",
+    "Every button, input, and interactive card MUST have a 'data-testid' attribute (e.g., data-testid='upload-resume-btn')."
+  ]
+}
