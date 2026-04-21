@@ -518,11 +518,21 @@ async def export_resume_pdf(resume_id: str, request: Request):
         raise HTTPException(status_code=404, detail="Resume not found")
     content = resume.get("content", "")
     title = resume.get("title", "Resume")
-    html = f"""<!DOCTYPE html><html><head><meta charset="utf-8"><style>
-@page{{size:A4;margin:20mm}}body{{font-family:'Segoe UI',Tahoma,sans-serif;font-size:11pt;line-height:1.4;color:#222;max-width:170mm}}
-h1{{font-size:16pt;margin:0 0 4pt}}h2{{font-size:12pt;border-bottom:1px solid #666;padding-bottom:2pt;margin:10pt 0 4pt}}
-ul{{margin:2pt 0;padding-left:16pt}}li{{margin:1pt 0}}p{{margin:2pt 0}}
-</style></head><body>{''.join(f'<p>{line}</p>' if line.strip() else '' for line in content.split(chr(10)))}</body></html>"""
+    lines = content.split("\n")
+    body_html = ""
+    for line in lines:
+        stripped = line.strip()
+        if not stripped:
+            body_html += "<div style='height:6pt'></div>"
+        elif stripped == stripped.upper() and 2 < len(stripped) < 50:
+            body_html += f"<h2 style='font-size:12pt;font-weight:700;border-bottom:1px solid #555;padding-bottom:2pt;margin:10pt 0 4pt'>{stripped}</h2>"
+        elif stripped.startswith(("•", "-", "*")):
+            body_html += f"<div style='padding-left:16pt;text-indent:-8pt'>{stripped}</div>"
+        else:
+            body_html += f"<div>{line}</div>"
+    html = f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>{title}</title><style>
+@page{{size:A4;margin:18mm 20mm}}body{{font-family:'Segoe UI','Calibri','Arial',sans-serif;font-size:10.5pt;line-height:1.45;color:#222;max-width:170mm;margin:0 auto}}
+</style></head><body>{body_html}</body></html>"""
     return FastAPIResponse(content=html, media_type="text/html", headers={"Content-Disposition": f'attachment; filename="{title}.html"'})
 
 # IMPORTANT: /resume/compare MUST be before /resume/{resume_id} to avoid route conflict

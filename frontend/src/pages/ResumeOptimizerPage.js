@@ -27,6 +27,16 @@ const SECTION_COLORS = {
 };
 function getColor(section) { for (const [k, v] of Object.entries(SECTION_COLORS)) { if (section.toLowerCase().includes(k.toLowerCase())) return v; } return SECTION_COLORS.default; }
 
+/* Shared resume formatting style - matches original document look */
+const RESUME_FONT_STYLE = {
+  fontFamily: "'Segoe UI', 'Calibri', 'Arial', sans-serif",
+  fontSize: "10.5pt",
+  lineHeight: "1.45",
+  color: "#222",
+  whiteSpace: "pre-wrap",
+  wordBreak: "break-word",
+};
+
 function EditableDiffView({ original, optimized, editedSections, onEditSection }) {
   if (!optimized?.sections?.length) return <p className="text-sm text-slate-400 text-center py-8">Run optimization to see the diff</p>;
   return (
@@ -45,18 +55,20 @@ function EditableDiffView({ original, optimized, editedSections, onEditSection }
               </div>
             </div>
             <div className="grid grid-cols-2 divide-x divide-slate-200">
-              <div className="p-3">
+              <div className="p-4 bg-slate-50/50">
                 <div className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">Original (read-only)</div>
-                <pre className="text-xs text-slate-600 whitespace-pre-wrap font-sans leading-relaxed">{orig?.content || "—"}</pre>
+                <div style={RESUME_FONT_STYLE}>{orig?.content || "—"}</div>
               </div>
-              <div className="p-3 bg-blue-50/30">
+              <div className="p-4">
                 <div className="text-xs font-semibold uppercase tracking-wider text-blue-500 mb-2">Optimized (editable)</div>
-                <textarea
-                  className="w-full text-xs text-slate-700 whitespace-pre-wrap font-sans leading-relaxed bg-transparent border-0 outline-none resize-none min-h-[60px] focus:bg-white focus:ring-1 focus:ring-blue-300 rounded p-1"
-                  value={edited !== undefined ? edited : (opt.content || "")}
-                  onChange={(e) => onEditSection(opt.section, e.target.value)}
-                  rows={Math.max(3, (opt.content || "").split("\n").length)}
+                <div
+                  contentEditable
+                  suppressContentEditableWarning
+                  className="outline-none rounded p-1 -m-1 focus:ring-1 focus:ring-blue-300 focus:bg-blue-50/30 min-h-[40px]"
+                  style={RESUME_FONT_STYLE}
+                  onBlur={(e) => onEditSection(opt.section, e.currentTarget.innerText)}
                   data-testid={`edit-section-${i}`}
+                  dangerouslySetInnerHTML={{ __html: (edited !== undefined ? edited : (opt.content || "")).replace(/\n/g, "<br>") }}
                 />
               </div>
             </div>
@@ -256,7 +268,7 @@ export default function ResumeOptimizerPage() {
                           {s.locked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}{s.locked ? "Locked" : "Lock"}</button>
                       </div>
                     </div>
-                    <div className="p-4"><pre className="text-sm text-slate-600 whitespace-pre-wrap font-sans leading-relaxed">{s.content}</pre></div>
+                    <div className="p-4"><div style={RESUME_FONT_STYLE}>{s.content}</div></div>
                   </div>
                 ))}
               </TabsContent>

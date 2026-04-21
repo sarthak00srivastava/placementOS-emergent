@@ -86,44 +86,58 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      {/* Resumes grouped by role (#8) */}
+      {/* Resumes grouped by role */}
       {roleKeys.length > 0 && (
         <div className="bg-white border border-slate-200 rounded-lg p-5" data-testid="resumes-by-role">
           <div className="flex items-center justify-between mb-4">
             <h3 className="text-sm font-semibold text-slate-900 font-heading">Resumes by Role</h3>
-            {roleKeys.length > 1 && (
-              <Select value={roleFilter} onValueChange={setRoleFilter}>
-                <SelectTrigger className="w-40 h-8 text-xs" data-testid="dashboard-role-filter"><SelectValue /></SelectTrigger>
-                <SelectContent><SelectItem value="all">All Roles</SelectItem>{roleKeys.map((k) => <SelectItem key={k} value={k}>{k}</SelectItem>)}</SelectContent>
-              </Select>
-            )}
+            <div className="flex items-center gap-2">
+              <Badge variant="outline" className="text-xs">{Object.values(roleGroups).flat().length} total</Badge>
+              {roleKeys.length > 1 && (
+                <Select value={roleFilter} onValueChange={setRoleFilter}>
+                  <SelectTrigger className="w-36 h-8 text-xs" data-testid="dashboard-role-filter"><SelectValue /></SelectTrigger>
+                  <SelectContent><SelectItem value="all">All Roles</SelectItem>{roleKeys.map((k) => <SelectItem key={k} value={k}>{k}</SelectItem>)}</SelectContent>
+                </Select>
+              )}
+            </div>
           </div>
           <div className="space-y-4">
-            {filteredRoles.map((role) => (
-              <div key={role}>
-                <div className="flex items-center gap-2 mb-2">
-                  <Tag className="w-3.5 h-3.5 text-violet-500" />
-                  <span className="text-sm font-medium text-slate-800">{role}</span>
-                  <Badge variant="outline" className="text-xs">{roleGroups[role].length} versions</Badge>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
-                  {roleGroups[role].map((r) => (
-                    <Link key={r.id} to="/resume" className="flex items-center justify-between p-2.5 border border-slate-200 rounded-lg hover:border-blue-300 hover:bg-blue-50/30 transition-all text-sm">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 truncate">
-                          <span className="text-slate-900 font-medium truncate">{r.title || "Untitled"}</span>
-                          {r.is_default && <Star className="w-3 h-3 text-amber-500 fill-amber-500 flex-shrink-0" />}
-                        </div>
-                        <div className="flex items-center gap-1.5 mt-0.5">
-                          {r.version_type && r.version_type !== "original" && <Badge variant="outline" className="text-xs py-0 px-1 bg-emerald-50 text-emerald-700 border-emerald-200">{r.version_type}</Badge>}
-                          {r.score != null && <span className="text-xs text-blue-600 font-medium">{r.score}/100</span>}
+            {filteredRoles.map((role) => {
+              const items = roleGroups[role];
+              const def = items.find((r) => r.is_default);
+              const origCount = items.filter((r) => r.version_type === "original" || !r.version_type).length;
+              const optCount = items.filter((r) => r.version_type === "system_generated").length;
+              const editCount = items.filter((r) => r.version_type === "user_edited").length;
+              return (
+                <div key={role} className="border border-slate-200 rounded-lg overflow-hidden">
+                  <div className="flex items-center justify-between px-4 py-3 bg-slate-50 border-b border-slate-100">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-8 h-8 rounded-lg bg-violet-50 flex items-center justify-center"><Tag className="w-4 h-4 text-violet-600" /></div>
+                      <div>
+                        <div className="text-sm font-semibold text-slate-900">{role}</div>
+                        <div className="flex items-center gap-2 text-xs text-slate-500">
+                          <span>{items.length} version{items.length !== 1 ? "s" : ""}</span>
+                          {origCount > 0 && <span>• {origCount} original</span>}
+                          {optCount > 0 && <span className="text-emerald-600">• {optCount} AI optimized</span>}
+                          {editCount > 0 && <span className="text-cyan-600">• {editCount} user edited</span>}
                         </div>
                       </div>
-                    </Link>
-                  ))}
+                    </div>
+                    {def && <Badge className="text-xs bg-amber-50 text-amber-700 border-amber-200 gap-1"><Star className="w-2.5 h-2.5 fill-amber-500" />{def.title} {def.score != null && `(${def.score}/100)`}</Badge>}
+                    {!def && <Badge variant="outline" className="text-xs text-amber-600 border-amber-200">No default</Badge>}
+                  </div>
+                  <div className="px-4 py-2.5 flex flex-wrap gap-2">
+                    {items.map((r) => (
+                      <Link key={r.id} to="/resume" className={`flex items-center gap-2 px-3 py-2 border rounded-lg text-xs transition-all hover:border-blue-300 ${r.is_default ? "border-amber-300 bg-amber-50/40" : "border-slate-200"}`}>
+                        {r.is_default && <Star className="w-3 h-3 text-amber-500 fill-amber-500" />}
+                        <span className="font-medium text-slate-800">{r.title || "Untitled"}</span>
+                        {r.score != null && <Badge variant="outline" className="text-xs py-0 px-1">{r.score}</Badge>}
+                      </Link>
+                    ))}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
