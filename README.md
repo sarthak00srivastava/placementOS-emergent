@@ -77,7 +77,7 @@ Required:
 ### 1) Backend
 
 ```bash
-cd /home/runner/work/placementOS/placementOS/backend
+cd backend
 python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
@@ -87,7 +87,7 @@ uvicorn server:app --reload --host 0.0.0.0 --port 8000
 ### 2) Frontend
 
 ```bash
-cd /home/runner/work/placementOS/placementOS/frontend
+cd frontend
 npm install
 npm start
 ```
